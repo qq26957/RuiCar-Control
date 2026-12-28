@@ -159,10 +159,11 @@ onMounted(async () => {
     }
   })
 
-  // Android 硬件返回键：子页面返回首页，首页双击退出
+  // Android 硬件返回键：子页面返回指定页面或首页，首页双击退出
   offBack = onBackButton(async () => {
     if (route.name !== 'home') {
-      router.replace('/home')
+      const back = typeof route.meta.back === 'string' ? route.meta.back : '/home'
+      router.replace(back)
       return
     }
     const now = Date.now()

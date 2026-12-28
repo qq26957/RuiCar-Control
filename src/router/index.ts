@@ -34,6 +34,12 @@ const router = createRouter({
           meta: { title: "定位" },
         },
         {
+          path: "walk-navigation",
+          name: "walkNavigation",
+          component: () => import("@/views/WalkNavigationView.vue"),
+          meta: { title: "步行导航", hideTabbar: true, back: "/location" },
+        },
+        {
           path: "messages",
           name: "messages",
           component: () => import("@/views/MessagesView.vue"),

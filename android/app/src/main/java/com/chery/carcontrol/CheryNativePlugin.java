@@ -11,6 +11,10 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.hardware.biometrics.BiometricPrompt;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
@@ -20,6 +24,7 @@ import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Surface;
 import android.view.Window;
 import android.webkit.WebSettings;
 
@@ -62,6 +67,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   registerPlugin('CheryNative').getPreciseLocation({ timeout, maxAccuracy })
  *   registerPlugin('CheryNative').startPreciseLocationWatch({ interval })
  *   registerPlugin('CheryNative').stopPreciseLocationWatch()
+ *   registerPlugin('CheryNative').startCompassWatch()
+ *   registerPlugin('CheryNative').stopCompassWatch()
  *   registerPlugin('CheryNative').openAppSettings()
  *   registerPlugin('CheryNative').authenticateBiometric({ title, subtitle, cancelText })
  *   registerPlugin('CheryNative').updateWidget({ payload })
@@ -861,6 +868,153 @@ public class CheryNativePlugin extends Plugin {
         }
     }
 
+    /* ------------------------------ 罗盘 / 陀螺仪朝向 ------------------------------ */
+
+    /** 手机朝向事件名，JS 侧通过 addListener('compassHeading') 订阅 */
+    private static final String EVENT_COMPASS_HEADING = "compassHeading";
+
+    /** 罗盘传感器监听句柄（同一时间只保留一个） */
+    private SensorEventListener compassListener;
+
+    /** 旋转矩阵 / 方向解算复用缓存，避免每次传感器回调都分配数组 */
+    private final float[] compassRotation = new float[9];
+    private final float[] compassRemapped = new float[9];
+    private final float[] compassOrientation = new float[3];
+
+    /**
+     * 开启手机朝向监听：优先使用旋转矢量传感器（含陀螺仪融合，指向稳定），
+     * 无旋转矢量时回退到方向传感器；每次变化通过 compassHeading 事件推送
+     * { heading: 手机正前方与正北的夹角（顺时针 0~360）, accuracy }。
+     */
+    @PluginMethod
+    public void startCompassWatch(PluginCall call) {
+        SensorManager sm = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
+        if (sm == null) {
+            resolveCompassFailure(call, "unavailable");
+            return;
+        }
+        Sensor sensor = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+        if (sensor == null) {
+            sensor = sm.getDefaultSensor(Sensor.TYPE_ORIENTATION);
+        }
+        if (sensor == null) {
+            resolveCompassFailure(call, "unavailable");
+            return;
+        }
+
+        stopCompassWatchInternal(sm);
+
+        final SensorEventListener listener = new SensorEventListener() {
+            @Override
+            public void onSensorChanged(SensorEvent event) {
+                float heading = computeCompassHeading(event);
+                if (Float.isNaN(heading)) return;
+                JSObject data = new JSObject();
+                data.put("heading", heading);
+                data.put("accuracy", (double) event.accuracy);
+                notifyListeners(EVENT_COMPASS_HEADING, data);
+            }
+
+            @Override
+            public void onAccuracyChanged(Sensor sensor, int accuracy) {
+                // 精度变化无需额外处理
+            }
+        };
+        compassListener = listener;
+        boolean registered;
+        try {
+            registered = sm.registerListener(
+                    listener, sensor, SensorManager.SENSOR_DELAY_UI,
+                    new Handler(Looper.getMainLooper()));
+        } catch (Exception ignored) {
+            registered = false;
+        }
+        if (!registered) {
+            compassListener = null;
+            resolveCompassFailure(call, "unavailable");
+            return;
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    /** 关闭手机朝向监听 */
+    @PluginMethod
+    public void stopCompassWatch(PluginCall call) {
+        SensorManager sm = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
+        stopCompassWatchInternal(sm);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    private void stopCompassWatchInternal(SensorManager sm) {
+        SensorEventListener listener = compassListener;
+        compassListener = null;
+        if (listener == null || sm == null) return;
+        try {
+            sm.unregisterListener(listener);
+        } catch (Exception ignored) {
+            // 忽略重复移除
+        }
+    }
+
+    private float computeCompassHeading(SensorEvent event) {
+        if (event == null || event.values == null) return Float.NaN;
+        float azimuth;
+        if (event.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
+            if (event.values.length < 3) return Float.NaN;
+            if (event.values.length >= 5) {
+                float[] vec4 = new float[] {
+                        event.values[0], event.values[1], event.values[2], event.values[3]
+                };
+                SensorManager.getRotationMatrixFromVector(compassRotation, vec4);
+            } else {
+                SensorManager.getRotationMatrixFromVector(compassRotation, event.values);
+            }
+            int rotation = Surface.ROTATION_0;
+            try {
+                Activity activity = getActivity();
+                if (activity != null) {
+                    rotation = activity.getWindowManager().getDefaultDisplay().getRotation();
+                }
+            } catch (Exception ignored) {
+                // 获取失败时按竖屏处理
+            }
+            switch (rotation) {
+                case Surface.ROTATION_90:
+                    SensorManager.remapCoordinateSystem(
+                            compassRotation, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, compassRemapped);
+                    break;
+                case Surface.ROTATION_180:
+                    SensorManager.remapCoordinateSystem(
+                            compassRotation, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, compassRemapped);
+                    break;
+                case Surface.ROTATION_270:
+                    SensorManager.remapCoordinateSystem(
+                            compassRotation, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, compassRemapped);
+                    break;
+                default:
+                    System.arraycopy(compassRotation, 0, compassRemapped, 0, compassRotation.length);
+                    break;
+            }
+            SensorManager.getOrientation(compassRemapped, compassOrientation);
+            azimuth = (float) Math.toDegrees(compassOrientation[0]);
+        } else {
+            azimuth = event.values[0];
+        }
+        if (Float.isNaN(azimuth) || Float.isInfinite(azimuth)) return Float.NaN;
+        return (azimuth + 360f) % 360f;
+    }
+
+    private void resolveCompassFailure(PluginCall call, String reason) {
+        JSObject ret = new JSObject();
+        ret.put("ok", false);
+        ret.put("reason", reason);
+        call.resolve(ret);
+    }
+
     /** 比较两次定位：新鲜优先，其次精度更高（accuracy 更小），再其次时间更新 */
     private boolean isBetterFix(Location candidate, Location current) {
         long now = System.currentTimeMillis();
@@ -980,6 +1134,7 @@ public class CheryNativePlugin extends Plugin {
     protected void handleOnDestroy() {
         cancelBiometricSignal();
         stopPreciseWatchInternal(locationManager());
+        stopCompassWatchInternal((SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE));
         locationHandler.removeCallbacksAndMessages(null);
         super.handleOnDestroy();
     }

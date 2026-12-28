@@ -65,12 +65,21 @@ export interface CheryNativePlugin {
   }): Promise<{ ok: boolean; reason?: string }>;
   /** 关闭高精度定位持续监听 */
   stopPreciseLocationWatch(): Promise<{ ok: boolean }>;
+  /** 开启罗盘 / 陀螺仪朝向监听（结果通过 compassHeading 事件推送） */
+  startCompassWatch(): Promise<{ ok: boolean; reason?: string }>;
+  /** 关闭罗盘 / 陀螺仪朝向监听 */
+  stopCompassWatch(): Promise<{ ok: boolean }>;
   /** 跳转到本应用的系统设置页（引导开启「精确位置」权限） */
   openAppSettings(): Promise<{ opened: boolean }>;
   /** 订阅高精度定位事件 */
   addListener(
     eventName: "preciseLocation",
     listenerFunc: (event: PreciseLocationEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  /** 订阅手机朝向（正前方与正北夹角，顺时针 0~360）事件 */
+  addListener(
+    eventName: "compassHeading",
+    listenerFunc: (event: CompassHeadingEvent) => void,
   ): Promise<PluginListenerHandle>;
   /** 调起系统生物识别（指纹 / 面容）验证 */
   authenticateBiometric(options: {
@@ -244,6 +253,12 @@ export interface PreciseLocationEvent {
   time?: number;
 }
 
+/** 手机朝向事件：heading 为手机正前方与正北的夹角（度，顺时针 0~360） */
+export interface CompassHeadingEvent {
+  heading: number;
+  accuracy?: number;
+}
+
 /** 手机定位权限等级：fine = 精确位置，coarse = 仅大致位置，denied = 未授权 */
 export type LocationPermissionLevel = "fine" | "coarse" | "denied";
 
@@ -347,6 +362,9 @@ export async function getPhonePosition(): Promise<PhonePosition | null> {
   return null;
 }
 
+// 原生高精度定位监听同一时间只保留一个：用代号防止旧监听的停止函数误停新监听
+let nativeWatchGeneration = 0;
+
 /**
  * 持续监听手机位置变化（定位页蓝点与距离实时刷新）。
  * 原生优先走 CheryNative 高精度监听（GNSS / 融合定位 + 精度值），
@@ -407,6 +425,7 @@ export async function watchPhonePosition(
       const level = await ensureLocationPermission();
       if (level === "denied") return () => undefined;
       if (level === "fine") {
+        const generation = ++nativeWatchGeneration;
         const listener = await CheryNative.addListener(
           "preciseLocation",
           (event) => {
@@ -425,7 +444,10 @@ export async function watchPhonePosition(
           return () => {
             stopThrottle();
             listener.remove().catch(() => undefined);
-            CheryNative.stopPreciseLocationWatch().catch(() => undefined);
+            if (generation === nativeWatchGeneration) {
+              nativeWatchGeneration++;
+              CheryNative.stopPreciseLocationWatch().catch(() => undefined);
+            }
           };
         }
         listener.remove().catch(() => undefined);
@@ -477,6 +499,88 @@ export async function watchPhonePosition(
     };
   }
   return () => undefined;
+}
+
+/**
+ * 持续监听手机朝向（手机正前方与正北的夹角，顺时针 0~360）。
+ * 原生端使用 CheryNative 罗盘传感器监听（旋转矢量 / 方向传感器）；
+ * Web / WebView 回退到 deviceorientationabsolute / deviceorientation。
+ * 返回停止函数，页面离开时调用。
+ */
+export async function watchPhoneHeading(
+  onHeading: (heading: number) => void,
+): Promise<() => void> {
+  if (isNative()) {
+    try {
+      const listener = await CheryNative.addListener(
+        "compassHeading",
+        (event) => {
+          const raw = Number(event?.heading);
+          if (!Number.isFinite(raw)) return;
+          onHeading(((raw % 360) + 360) % 360);
+        },
+      );
+      const res = await CheryNative.startCompassWatch();
+      if (res?.ok) {
+        return () => {
+          listener.remove().catch(() => undefined);
+          CheryNative.stopCompassWatch().catch(() => undefined);
+        };
+      }
+      listener.remove().catch(() => undefined);
+    } catch {
+      /* 回退到 Web 设备方向传感器 */
+    }
+  }
+  if (typeof window === "undefined") return () => undefined;
+  let stopped = false;
+  let smoothed: number | null = null;
+  const handle = (event: any) => {
+    if (stopped || !event) return;
+    let heading: number | null = null;
+    if (
+      typeof event.webkitCompassHeading === "number" &&
+      Number.isFinite(event.webkitCompassHeading)
+    ) {
+      heading = event.webkitCompassHeading;
+    } else if (
+      typeof event.alpha === "number" &&
+      Number.isFinite(event.alpha) &&
+      (event.absolute || event.type === "deviceorientationabsolute")
+    ) {
+      heading = 360 - event.alpha;
+    }
+    if (heading === null) return;
+    const norm = ((heading % 360) + 360) % 360;
+    if (smoothed === null) {
+      smoothed = norm;
+    } else {
+      let diff = norm - smoothed;
+      if (diff > 180) diff -= 360;
+      if (diff < -180) diff += 360;
+      smoothed = (((smoothed + diff * 0.35) % 360) + 360) % 360;
+    }
+    onHeading(smoothed);
+  };
+  window.addEventListener(
+    "deviceorientationabsolute",
+    handle as EventListener,
+    true,
+  );
+  window.addEventListener("deviceorientation", handle as EventListener, true);
+  return () => {
+    stopped = true;
+    window.removeEventListener(
+      "deviceorientationabsolute",
+      handle as EventListener,
+      true,
+    );
+    window.removeEventListener(
+      "deviceorientation",
+      handle as EventListener,
+      true,
+    );
+  };
 }
 
 /** 跳转到系统「应用信息」设置页（用于引导用户开启精确位置权限） */
