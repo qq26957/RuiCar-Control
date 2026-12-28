@@ -359,6 +359,49 @@ export async function watchPhonePosition(
   options: { intervalMs?: number } = {},
 ): Promise<() => void> {
   const intervalMs = options.intervalMs ?? 5000;
+  // JS 侧统一节流：部分原生 / 系统定位回调会高于设定间隔，这里保证最多每 intervalMs 推送一次最新位置
+  let stopped = false;
+  let lastEmitAt = 0;
+  let pending: PhonePosition | null = null;
+  let timer: number | null = null;
+
+  const clearThrottleTimer = () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const emitThrottled = (pos: PhonePosition) => {
+    if (stopped) return;
+    const now = Date.now();
+    const wait = lastEmitAt ? intervalMs - (now - lastEmitAt) : 0;
+    if (wait <= 0) {
+      clearThrottleTimer();
+      pending = null;
+      lastEmitAt = now;
+      onUpdate(pos);
+      return;
+    }
+    pending = pos;
+    if (timer === null) {
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (stopped || !pending) return;
+        lastEmitAt = Date.now();
+        const next = pending;
+        pending = null;
+        onUpdate(next);
+      }, wait);
+    }
+  };
+
+  const stopThrottle = () => {
+    stopped = true;
+    clearThrottleTimer();
+    pending = null;
+  };
+
   if (isNative()) {
     try {
       const level = await ensureLocationPermission();
@@ -372,7 +415,7 @@ export async function watchPhonePosition(
               event?.lng,
               event?.accuracy,
             );
-            if (pos) onUpdate(pos);
+            if (pos) emitThrottled(pos);
           },
         );
         const res = await CheryNative.startPreciseLocationWatch({
@@ -380,6 +423,7 @@ export async function watchPhonePosition(
         });
         if (res?.ok) {
           return () => {
+            stopThrottle();
             listener.remove().catch(() => undefined);
             CheryNative.stopPreciseLocationWatch().catch(() => undefined);
           };
@@ -402,10 +446,11 @@ export async function watchPhonePosition(
             position.coords.longitude,
             position.coords.accuracy,
           );
-          if (pos) onUpdate(pos);
+          if (pos) emitThrottled(pos);
         },
       );
       return () => {
+        stopThrottle();
         Geolocation.clearWatch({ id }).catch(() => undefined);
       };
     } catch {
@@ -414,24 +459,22 @@ export async function watchPhonePosition(
     return () => undefined;
   }
   if (typeof navigator !== "undefined" && navigator.geolocation) {
-    // 浏览器 watchPosition 的更新频率不可控，这里按 intervalMs 节流
-    let lastEmitAt = 0;
     const id = navigator.geolocation.watchPosition(
       (pos) => {
-        const now = Date.now();
-        if (lastEmitAt && now - lastEmitAt < intervalMs) return;
-        lastEmitAt = now;
         const phone = toPhonePosition(
           pos.coords.latitude,
           pos.coords.longitude,
           pos.coords.accuracy,
         );
-        if (phone) onUpdate(phone);
+        if (phone) emitThrottled(phone);
       },
       () => undefined,
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
     );
-    return () => navigator.geolocation.clearWatch(id);
+    return () => {
+      stopThrottle();
+      navigator.geolocation.clearWatch(id);
+    };
   }
   return () => undefined;
 }

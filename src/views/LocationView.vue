@@ -31,7 +31,7 @@
       <div class="card map-card">
         <template v-if="location">
           <!-- 高德地图 -->
-          <div v-if="hasAmapKey" class="amap-wrap">
+          <div v-if="hasAmapKey" class="amap-wrap" :class="{ expanded: walkingActive }">
             <div ref="mapEl" class="amap-container" />
             <div v-if="!mapReady && !mapError" class="amap-overlay">
               <span class="amap-spinner" />
@@ -64,7 +64,7 @@
 
           <!-- 未配置高德 Key 时的示意地图 -->
           <template v-else>
-            <div class="map-canvas">
+            <div class="map-canvas" :class="{ expanded: walkingActive }">
               <div class="map-grid" />
               <div class="map-ring ring-1" />
               <div class="map-ring ring-2" />
@@ -101,6 +101,56 @@
             </button>
           </template>
 
+          <!-- 步行实时导航 -->
+          <div
+            v-if="walkingPlanning || walkingActive || walkingError"
+            class="walk-panel"
+            :class="{ arrived: walkingArrived }"
+          >
+            <div class="walk-panel-head">
+              <span class="walk-title">
+                <AppIcon name="walk" :size="15" />
+                步行导航
+              </span>
+              <button
+                v-if="walkingActive"
+                type="button"
+                class="walk-exit pressable"
+                @click="endWalkingNavigation"
+              >
+                {{ walkingArrived ? '完成' : '结束' }}
+              </button>
+            </div>
+            <template v-if="walkingPlanning">
+              <div class="walk-instruction planning">
+                <span class="amap-spinner sm" />
+                正在规划步行路线…
+              </div>
+            </template>
+            <template v-else-if="walkingActive">
+              <div class="walk-instruction">{{ walkInstruction }}</div>
+              <div class="walk-stats">
+                <span>剩余 <strong>{{ formatRouteDistance(walkRemainingM) }}</strong></span>
+                <span>约 <strong>{{ formatDuration(walkRemainingSec) }}</strong></span>
+                <span v-if="walkingRerouting" class="walk-rerouting">重新规划中…</span>
+              </div>
+              <div class="walk-progress">
+                <span :style="{ width: `${walkProgress}%` }" />
+              </div>
+            </template>
+            <div v-else-if="walkingError" class="walk-error">
+              <span>{{ walkingError }}</span>
+              <button
+                type="button"
+                class="text-btn pressable"
+                :disabled="walkingPlanning"
+                @click="startWalkingNavigation"
+              >
+                重试
+              </button>
+            </div>
+          </div>
+
           <div class="map-address">
             <span class="address-icon"><AppIcon name="pin" :size="17" /></span>
             <div class="address-text">
@@ -109,6 +159,19 @@
                 最后上报 {{ formatRelative(location.updatedAt) }}
                 <template v-if="location.ageSec !== undefined"> · 数据龄 {{ location.ageSec }}s</template>
               </div>
+            </div>
+            <div class="address-actions">
+              <button
+                type="button"
+                class="address-action pressable"
+                :class="{ spinning: refreshing }"
+                aria-label="刷新定位"
+                title="刷新定位"
+                :disabled="refreshing"
+                @click="refreshLocation"
+              >
+                <AppIcon name="refresh" :size="17" />
+              </button>
             </div>
           </div>
         </template>
@@ -128,11 +191,25 @@
         <button
           type="button"
           class="action-btn pressable"
-          :disabled="refreshing"
-          @click="refreshLocation"
+          :class="{ walking: walkingActive }"
+          :disabled="walkingPlanning"
+          @click="toggleWalkingNavigation"
         >
-          <span class="action-icon accent"><AppIcon name="refresh" :size="20" :class="{ spin: refreshing }" /></span>
-          <span class="action-label">刷新定位</span>
+          <span class="action-icon walk">
+            <span v-if="walkingPlanning" class="amap-spinner sm" />
+            <AppIcon v-else name="walk" :size="20" />
+          </span>
+          <span class="action-label">
+            {{
+              walkingPlanning
+                ? '规划中…'
+                : walkingActive
+                  ? walkingArrived
+                    ? '完成导航'
+                    : '结束导航'
+                  : '步行导航'
+            }}
+          </span>
         </button>
         <button
           type="button"
@@ -434,7 +511,7 @@
 
       <p class="foot-note">
         <AppIcon name="shield" :size="13" />
-        位置数据来自车辆 T-Box 最后一次上报；地图、周边站点与路线由高德地图提供，站点油价/电价来自高德 POI 仅供参考；「导航前往」会调起手机上的高德 / 系统地图。
+        位置数据来自车辆 T-Box 最后一次上报；地图、周边站点与路线由高德地图提供，站点油价/电价来自高德 POI 仅供参考；「导航前往」会调起手机上的高德 / 系统地图；「步行导航」会按手机当前位置到车辆位置规划步行路线并进入实时导航。
       </p>
     </template>
   </div>
@@ -453,11 +530,15 @@ import {
   loadAmap,
   normalizeAmapConfig,
   planDrivingRoute,
+  planWalkingRoute,
   searchNearbyStations,
   type DrivingHandle,
   type FuelKind,
   type NearbyStation,
+  type RoutePoint,
   type RouteSummary,
+  type WalkingRoute,
+  type WalkingStep,
 } from '@/services/amap'
 import {
   ensureLocationPermission,
@@ -474,7 +555,7 @@ import {
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 import { useVehicleStore } from '@/stores/vehicle'
-import { distanceKm, formatRelative, formatTime } from '@/utils/format'
+import { clamp, distanceKm, formatRelative, formatTime } from '@/utils/format'
 import { formatCoord, wgs84ToGcj02 } from '@/utils/coord'
 
 const router = useRouter()
@@ -565,6 +646,7 @@ let vehicleMarker: any = null
 let phoneMarker: any = null
 let stationMarkers: any[] = []
 let drivingHandle: DrivingHandle | null = null
+let walkPolyline: any = null
 let mapToken = 0
 let stationsToken = 0
 let routeSeq = 0
@@ -655,6 +737,7 @@ function destroyMap() {
   stationMarkers = []
   vehicleMarker = null
   phoneMarker = null
+  walkPolyline = null
   if (mapInstance) {
     try {
       mapInstance.destroy()
@@ -737,6 +820,27 @@ const routeLoading = ref(false)
 const routeError = ref('')
 const routeSummary = ref<RouteSummary | null>(null)
 
+// ── 步行实时导航 ──
+const walkingActive = ref(false)
+const walkingPlanning = ref(false)
+const walkingRerouting = ref(false)
+const walkingArrived = ref(false)
+const walkingError = ref('')
+const walkInstruction = ref('')
+const walkRemainingM = ref(0)
+const walkRemainingSec = ref(0)
+const walkProgress = ref(0)
+
+let walkingSeq = 0
+let walkRoutePoints: RoutePoint[] = []
+let walkSteps: WalkingStep[] = []
+let walkStepEnds: number[] = []
+let walkCumDist: number[] = []
+let walkGeomTotalM = 0
+let walkTotalM = 0
+let walkTotalSec = 0
+let walkLastRerouteAt = 0
+
 const nearbyKindLabel = computed(() =>
   nearbyKind.value ? FUEL_KIND_META[nearbyKind.value].label : '加油站 / 充电站',
 )
@@ -750,6 +854,7 @@ function resetRoute() {
   routeLoading.value = false
   routeError.value = ''
   routeSummary.value = null
+  stopWalkingNavigation()
 }
 
 function renderStationMarkers() {
@@ -925,10 +1030,337 @@ async function openInAmap() {
   if (!ok) showToast('未找到可用的高德地图应用')
 }
 
+/* ------------------------------ 步行实时导航 ------------------------------ */
+
+function metersBetween(a: RoutePoint, b: RoutePoint): number {
+  return distanceKm(a, b) * 1000
+}
+
+function clearWalkPolyline() {
+  if (walkPolyline && mapInstance) {
+    try {
+      mapInstance.remove(walkPolyline)
+    } catch {
+      /* ignore */
+    }
+  }
+  walkPolyline = null
+}
+
+function stopWalkingNavigation() {
+  walkingSeq++
+  walkingActive.value = false
+  walkingPlanning.value = false
+  walkingRerouting.value = false
+  walkingArrived.value = false
+  walkingError.value = ''
+  walkInstruction.value = ''
+  walkRemainingM.value = 0
+  walkRemainingSec.value = 0
+  walkProgress.value = 0
+  walkRoutePoints = []
+  walkSteps = []
+  walkStepEnds = []
+  walkCumDist = []
+  walkGeomTotalM = 0
+  walkTotalM = 0
+  walkTotalSec = 0
+  clearWalkPolyline()
+}
+
+function endWalkingNavigation() {
+  if (!walkingActive.value && !walkingPlanning.value) return
+  stopWalkingNavigation()
+  showToast('已结束步行导航')
+}
+
+function drawWalkPolyline() {
+  clearWalkPolyline()
+  if (!mapInstance || !amapNs || walkRoutePoints.length < 2) return
+  try {
+    walkPolyline = new amapNs.Polyline({
+      path: walkRoutePoints.map((p) => [p.lng, p.lat]),
+      strokeColor: '#3b82f6',
+      strokeWeight: 6,
+      strokeOpacity: 0.92,
+      isOutline: true,
+      outlineColor: '#ffffff',
+      borderWeight: 1.5,
+      lineJoin: 'round',
+      lineCap: 'round',
+      showDir: true,
+      zIndex: 90,
+    })
+    mapInstance.add(walkPolyline)
+  } catch {
+    walkPolyline = null
+  }
+}
+
+function fitWalkingRoute() {
+  if (!mapInstance || !walkPolyline) return
+  try {
+    if (typeof mapInstance.setFitView === 'function') {
+      mapInstance.setFitView([walkPolyline], false, [44, 44, 44, 44])
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyWalkingRoute(route: WalkingRoute, opts: { fit: boolean }) {
+  walkRoutePoints = route.path
+  walkSteps = route.steps
+  walkTotalM = route.summary.distanceM
+  walkTotalSec =
+    route.summary.durationSec > 0
+      ? route.summary.durationSec
+      : Math.max(1, walkTotalM / 1.2)
+
+  walkCumDist = [0]
+  for (let i = 1; i < walkRoutePoints.length; i++) {
+    walkCumDist.push(
+      walkCumDist[i - 1] + metersBetween(walkRoutePoints[i - 1], walkRoutePoints[i]),
+    )
+  }
+  walkGeomTotalM = walkCumDist[walkCumDist.length - 1] ?? 0
+
+  walkStepEnds = []
+  let stepAcc = 0
+  for (const step of walkSteps) {
+    stepAcc += step.distanceM
+    walkStepEnds.push(stepAcc)
+  }
+  if (stepAcc > 0 && walkTotalM > 0) {
+    const scale = walkTotalM / stepAcc
+    walkStepEnds = walkStepEnds.map((v) => v * scale)
+  }
+
+  walkProgress.value = 0
+  walkRemainingM.value = walkTotalM
+  walkRemainingSec.value = walkTotalSec
+  walkInstruction.value = walkSteps[0]?.instruction || '沿路线步行前往车辆'
+
+  drawWalkPolyline()
+  if (opts.fit) fitWalkingRoute()
+}
+
+function followPhoneOnWalk(pos: RoutePoint) {
+  if (!mapInstance || walkingArrived.value) return
+  try {
+    if (typeof mapInstance.setZoomAndCenter === 'function') {
+      mapInstance.setZoomAndCenter(17, [pos.lng, pos.lat])
+    } else {
+      mapInstance.setCenter([pos.lng, pos.lat])
+      mapInstance.setZoom(17)
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function locateOnWalkRoute(pos: RoutePoint): {
+  offRouteM: number
+  traveledM: number
+} | null {
+  if (walkRoutePoints.length < 2) return null
+  const mPerLat = 110540
+  const mPerLng = 111320 * Math.cos((pos.lat * Math.PI) / 180)
+  let best: { offRouteM: number; traveledM: number } | null = null
+
+  for (let i = 0; i < walkRoutePoints.length - 1; i++) {
+    const a = walkRoutePoints[i]
+    const b = walkRoutePoints[i + 1]
+    const ax = (a.lng - pos.lng) * mPerLng
+    const ay = (a.lat - pos.lat) * mPerLat
+    const bx = (b.lng - pos.lng) * mPerLng
+    const by = (b.lat - pos.lat) * mPerLat
+    const dx = bx - ax
+    const dy = by - ay
+    const len2 = dx * dx + dy * dy
+    const t = len2 > 1e-9 ? clamp(-(ax * dx + ay * dy) / len2, 0, 1) : 0
+    const qx = ax + dx * t
+    const qy = ay + dy * t
+    const offRouteM = Math.hypot(qx, qy)
+    if (!best || offRouteM < best.offRouteM) {
+      const segLen = walkCumDist[i + 1] - walkCumDist[i]
+      best = {
+        offRouteM,
+        traveledM: walkCumDist[i] + segLen * t,
+      }
+    }
+  }
+  return best
+}
+
+function walkInstructionAt(traveledM: number): string {
+  if (!walkSteps.length) return '沿路线步行前往车辆'
+  let idx = walkStepEnds.findIndex((end) => traveledM < end - 0.5)
+  if (idx < 0) idx = walkSteps.length - 1
+  return walkSteps[idx]?.instruction || '沿路线步行前往车辆'
+}
+
+function markWalkingArrived() {
+  if (walkingArrived.value) return
+  walkingArrived.value = true
+  walkingRerouting.value = false
+  walkProgress.value = 100
+  walkRemainingM.value = 0
+  walkRemainingSec.value = 0
+  walkInstruction.value = '已到达车辆附近'
+  hapticSuccess(settings.hapticEnabled)
+  showToast('已到达车辆附近')
+}
+
+async function rerouteWalking() {
+  if (
+    !walkingActive.value ||
+    walkingPlanning.value ||
+    walkingRerouting.value ||
+    walkingArrived.value
+  ) {
+    return
+  }
+  const loc = location.value
+  const pos = phonePos.value
+  if (!loc || !pos || !mapInstance || !amapNs) return
+  if (Date.now() - walkLastRerouteAt < 12000) return
+
+  walkLastRerouteAt = Date.now()
+  const seq = walkingSeq
+  walkingRerouting.value = true
+  try {
+    const route = await planWalkingRoute(amapNs, mapInstance, pos, loc)
+    if (seq !== walkingSeq || !walkingActive.value) return
+    applyWalkingRoute(route, { fit: false })
+    updateWalkingProgress()
+  } catch {
+    /* 保留原路线，等待下一次定位更新后重试 */
+  } finally {
+    if (seq === walkingSeq) walkingRerouting.value = false
+  }
+}
+
+function updateWalkingProgress(follow = true) {
+  const pos = phonePos.value
+  if (!walkingActive.value || walkingArrived.value || !pos || walkRoutePoints.length < 2) {
+    return
+  }
+  const hit = locateOnWalkRoute(pos)
+  if (!hit) return
+
+  const totalGeom = Math.max(walkGeomTotalM, 1)
+  const frac = clamp(hit.traveledM / totalGeom, 0, 1)
+  const remainingM = Math.max(0, walkTotalM * (1 - frac))
+  walkProgress.value = Math.round(frac * 100)
+  walkRemainingM.value = remainingM
+  walkRemainingSec.value = walkTotalSec * (1 - frac)
+
+  const loc = location.value
+  const nearDest = loc ? metersBetween(pos, loc) <= 20 : false
+  if (remainingM <= 20 || nearDest) {
+    markWalkingArrived()
+    return
+  }
+
+  if (hit.offRouteM > 70) {
+    const acc = pos.accuracy
+    if (acc == null || acc <= 120) void rerouteWalking()
+  }
+
+  walkInstruction.value = walkInstructionAt(walkTotalM * frac)
+  if (follow) followPhoneOnWalk(pos)
+}
+
+async function startWalkingNavigation() {
+  if (walkingPlanning.value) return
+  const loc = location.value
+  if (!loc) {
+    showToast('请先获取车辆定位')
+    return
+  }
+  if (!hasAmapKey.value) {
+    showToast('请先在设置中配置高德地图 Key')
+    return
+  }
+  await hapticTap(settings.hapticEnabled)
+
+  if (!phonePos.value) {
+    await refreshPhonePosition({ silent: true })
+  }
+  if (!phonePos.value) {
+    showToast('无法获取手机当前位置，请检查定位权限')
+    return
+  }
+  if (!mapInstance) {
+    if (!hasAmapKey.value) {
+      showToast('请先在设置中配置高德地图 Key')
+      return
+    }
+    await initMap()
+  }
+  if (!mapInstance || !amapNs) {
+    showToast(mapError.value || '地图尚未就绪，请稍后重试')
+    return
+  }
+
+  const start: RoutePoint = { lat: phonePos.value.lat, lng: phonePos.value.lng }
+  const end: RoutePoint = { lat: loc.lat, lng: loc.lng }
+
+  selectedStation.value = null
+  resetRoute()
+  renderStationMarkers()
+  const seq = ++walkingSeq
+  walkingPlanning.value = true
+  walkingError.value = ''
+
+  try {
+    const route = await planWalkingRoute(amapNs, mapInstance, start, end)
+    if (seq !== walkingSeq) return
+    applyWalkingRoute(route, { fit: true })
+    walkingActive.value = true
+    walkingArrived.value = false
+    walkLastRerouteAt = Date.now()
+    updateWalkingProgress(false)
+    if (!walkingArrived.value) {
+      hapticSuccess(settings.hapticEnabled)
+      showToast('已开始步行导航')
+    }
+  } catch (err) {
+    if (seq !== walkingSeq) return
+    walkingError.value = err instanceof Error ? err.message : '步行路线规划失败，请稍后重试'
+  } finally {
+    if (seq === walkingSeq) walkingPlanning.value = false
+  }
+}
+
+async function toggleWalkingNavigation() {
+  if (walkingActive.value) {
+    endWalkingNavigation()
+    return
+  }
+  if (walkingPlanning.value) return
+  await startWalkingNavigation()
+}
+
 /* ------------------------------ 监听与生命周期 ------------------------------ */
 
 watch(phonePos, () => {
   syncPhoneMarker()
+  updateWalkingProgress()
+})
+
+watch(walkingActive, async (active) => {
+  await nextTick()
+  if (!mapInstance) return
+  try {
+    mapInstance.resize?.()
+  } catch {
+    /* ignore */
+  }
+  if (active && walkPolyline) {
+    window.requestAnimationFrame(() => fitWalkingRoute())
+  }
 })
 
 watch(locationKey, (next, prev) => {
@@ -977,7 +1409,7 @@ async function refreshLocation() {
   await hapticTap(settings.hapticEnabled)
   const loc = await vehicle.refreshLocation()
   if (loc) {
-    showToast('定位已更新')
+    showToast('车辆定位已更新')
   } else {
     showToast('未能获取车辆位置')
   }
@@ -1049,8 +1481,8 @@ async function refreshPhonePosition(opts: { silent?: boolean; focus?: boolean } 
       if (!opts.silent) {
         showToast(
           level === 'coarse'
-            ? '已获取当前位置，但仅授权「大致位置」，请到系统设置开启「精确位置」'
-            : '已获取手机当前位置',
+            ? '已更新手机大致位置，请到系统设置开启「精确位置」'
+            : '手机定位已更新',
         )
       }
     } else if (!opts.silent) {
@@ -1351,7 +1783,172 @@ onMounted(async () => {
 }
 
 .address-text {
+  flex: 1;
   min-width: 0;
+}
+
+.address-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.address-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid rgba(59, 130, 246, 0.34);
+  background: rgba(59, 130, 246, 0.1);
+  color: #60a5fa;
+  cursor: pointer;
+}
+
+.address-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.address-action.spinning .app-icon {
+  animation: amap-spin 0.9s linear infinite;
+}
+
+.address-action.walk {
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(59, 130, 246, 0.34);
+}
+
+.address-action.walk.active {
+  color: #ffffff;
+  background: #3b82f6;
+  border-color: #3b82f6;
+  box-shadow: 0 4px 14px rgba(59, 130, 246, 0.38);
+}
+
+/* ---- 步行实时导航 ---- */
+.walk-panel {
+  margin-top: 12px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1px solid rgba(59, 130, 246, 0.34);
+  background:
+    radial-gradient(260px 120px at 100% 0%, rgba(59, 130, 246, 0.14), transparent 70%),
+    var(--detail-bg);
+  box-shadow: var(--neu-inset);
+}
+
+.walk-panel.arrived {
+  border-color: rgba(var(--green-rgb), 0.4);
+  background:
+    radial-gradient(260px 120px at 100% 0%, rgba(var(--green-rgb), 0.14), transparent 70%),
+    var(--detail-bg);
+}
+
+.walk-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.walk-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #60a5fa;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.walk-panel.arrived .walk-title {
+  color: var(--green);
+}
+
+.walk-exit {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(var(--tint-rgb), 0.08);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.walk-instruction {
+  margin-top: 9px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.walk-instruction.planning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.walk-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.walk-stats strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.walk-rerouting {
+  color: #60a5fa;
+  font-size: 11px;
+}
+
+.walk-progress {
+  height: 4px;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.16);
+  overflow: hidden;
+}
+
+.walk-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #3b82f6;
+  transition: width 0.35s ease;
+}
+
+.walk-panel.arrived .walk-progress span {
+  background: var(--green);
+}
+
+.walk-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--red);
 }
 
 .address-main {
@@ -1409,6 +2006,12 @@ onMounted(async () => {
   overflow: hidden;
   border: 1px solid var(--line);
   background: var(--amap-bg);
+}
+
+.amap-wrap.expanded,
+.map-canvas.expanded {
+  height: 60vh;
+  height: 60dvh;
 }
 
 .amap-container {
@@ -2074,6 +2677,15 @@ onMounted(async () => {
 .action-icon.green {
   background: var(--green-soft);
   color: var(--green);
+}
+.action-icon.walk {
+  background: rgba(59, 130, 246, 0.14);
+  color: #60a5fa;
+}
+
+.action-btn.walking {
+  border-color: rgba(59, 130, 246, 0.5);
+  background: rgba(59, 130, 246, 0.08);
 }
 
 .action-label {

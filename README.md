@@ -146,12 +146,12 @@ cd android
 .\gradlew.bat assembleDebug
 ```
 
-产物位于 `android/app/build/outputs/apk/debug/app-debug.apk`。
+产物位于 `android/app/build/outputs/apk/debug/RuiCar-Control-debug.apk`，同时会在项目根目录生成 `RuiCar-Control-debug.apk`。
 
 也可以使用封装脚本（需提前配置好 `JAVA_HOME`、`ANDROID_HOME`）：
 
 ```bash
-npm run cap:apk      # vite build && cap sync android && gradlew assembleDebug
+npm run cap:apk      # vite build && cap sync android && gradlew assembleDebug，并复制到根目录 RuiCar-Control-debug.apk
 npm run cap:open     # 用 Android Studio 打开 android 工程
 npm run cap:run      # 直接安装到已连接的设备
 ```

@@ -28,7 +28,7 @@ import { listDateKeys, parseDateKey } from "@/utils/dates";
 import { getAbnormalTyres, tyreAlertDetail } from "@/utils/tyre";
 import { isVolt12Abnormal, volt12AlertDetail } from "@/utils/volt12";
 
-const STORAGE_KEY = "chery_mock_state_v4";
+const STORAGE_KEY = "chery_mock_state_v5";
 
 interface MockLog {
   id: string;
@@ -102,9 +102,9 @@ function makePhev(): { vehicle: VehicleInfo; status: VehicleStatus } {
       },
       alerts: [],
       location: {
-        lat: 31.298926,
-        lng: 121.164838,
-        address: "上海市嘉定区安亭镇 · 墨玉南路",
+        lat: 30.5728,
+        lng: 104.066,
+        address: "四川省成都市武侯区天府大道北段1700号 · 成都环球中心",
         updatedAt: now - 5 * 60 * 1000,
         moving: false,
       },
@@ -169,9 +169,9 @@ function makeFulwinA9(): { vehicle: VehicleInfo; status: VehicleStatus } {
       },
       alerts: [],
       location: {
-        lat: 31.2304,
-        lng: 121.4737,
-        address: "上海市黄浦区 · 人民大道",
+        lat: 30.5728,
+        lng: 104.066,
+        address: "四川省成都市武侯区天府大道北段1700号 · 成都环球中心",
         updatedAt: now - 2 * 60 * 1000,
         moving: false,
       },
@@ -236,9 +236,9 @@ function makeArrizo8(): { vehicle: VehicleInfo; status: VehicleStatus } {
       },
       alerts: [],
       location: {
-        lat: 31.2145,
-        lng: 121.445,
-        address: "上海市徐汇区 · 漕溪北路",
+        lat: 30.5728,
+        lng: 104.066,
+        address: "四川省成都市武侯区天府大道北段1700号 · 成都环球中心",
         updatedAt: now - 8 * 60 * 1000,
         moving: false,
       },

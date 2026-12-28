@@ -3,7 +3,7 @@
  *
  * - 地图脚本按设置页保存的「Web 端（JS API）Key + 安全密钥」动态加载
  * - 附近加油站 / 充电站：AMap.PlaceSearch 周边搜索（分类码 010100 / 011100）
- * - 驾车路线：AMap.Driving，规划结果直接绘制在地图上
+ * - 驾车 / 步行路线：AMap.Driving / AMap.Walking 规划结果返回业务层绘制
  *
  * 高德 JS API 没有官方类型包，这里对 AMap 实例使用宽松类型，
  * 对业务侧数据结构（站点、路线）保持强类型。
@@ -58,6 +58,25 @@ export interface DrivingHandle {
   clear: () => void;
 }
 
+export interface RoutePoint {
+  lat: number;
+  lng: number;
+}
+
+export interface WalkingStep {
+  instruction: string;
+  distanceM: number;
+  durationSec: number;
+  path: RoutePoint[];
+}
+
+export interface WalkingRoute {
+  summary: RouteSummary;
+  steps: WalkingStep[];
+  /** 整条步行路线的连续轨迹点（GCJ-02） */
+  path: RoutePoint[];
+}
+
 export function normalizeAmapConfig(
   key?: string | null,
   securityCode?: string | null,
@@ -70,7 +89,7 @@ export function normalizeAmapConfig(
 
 /* ------------------------------ 脚本加载 ------------------------------ */
 
-const PLUGIN_LIST = ["AMap.PlaceSearch", "AMap.Driving"];
+const PLUGIN_LIST = ["AMap.PlaceSearch", "AMap.Driving", "AMap.Walking"];
 const SCRIPT_ATTR = "data-amap-loader";
 
 let loadedScriptKey = "";
@@ -436,6 +455,153 @@ export async function planDrivingRoute(
         handle.clear();
         if (status === "no_data") {
           reject(new Error("未找到可用的驾车路线"));
+          return;
+        }
+        const info =
+          typeof result === "string" ? result : cleanText(result?.info);
+        reject(new Error(humanizeAmapError(info)));
+      },
+    );
+  });
+}
+
+/* ------------------------------ 步行路线 ------------------------------ */
+
+function readRoutePoint(value: any): RoutePoint | null {
+  if (!value) return null;
+  if (Array.isArray(value)) {
+    const lng = Number(value[0]);
+    const lat = Number(value[1]);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return null;
+    return { lat, lng };
+  }
+  const lng = Number(
+    typeof value.lng === "number"
+      ? value.lng
+      : typeof value.getLng === "function"
+        ? value.getLng()
+        : NaN,
+  );
+  const lat = Number(
+    typeof value.lat === "number"
+      ? value.lat
+      : typeof value.getLat === "function"
+        ? value.getLat()
+        : NaN,
+  );
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) return null;
+  return { lat, lng };
+}
+
+function dedupeRoutePoints(points: RoutePoint[]): RoutePoint[] {
+  const result: RoutePoint[] = [];
+  for (const p of points) {
+    const prev = result[result.length - 1];
+    if (
+      prev &&
+      Math.abs(prev.lat - p.lat) < 1e-7 &&
+      Math.abs(prev.lng - p.lng) < 1e-7
+    ) {
+      continue;
+    }
+    result.push(p);
+  }
+  return result;
+}
+
+function extractWalkingRoute(
+  raw: any,
+  start: RoutePoint,
+  end: RoutePoint,
+): WalkingRoute | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rawSteps: any[] = Array.isArray(raw.steps) ? raw.steps : [];
+  const steps: WalkingStep[] = [];
+  const mergedPath: RoutePoint[] = [];
+
+  for (const s of rawSteps) {
+    const rawPath: any[] = Array.isArray(s?.path) ? s.path : [];
+    const path = dedupeRoutePoints(
+      rawPath.map(readRoutePoint).filter((p): p is RoutePoint => p !== null),
+    );
+    steps.push({
+      instruction: cleanText(s?.instruction) || "沿道路步行",
+      distanceM: Math.max(0, Number(s?.distance) || 0),
+      durationSec: Math.max(0, Number(s?.time) || 0),
+      path,
+    });
+    mergedPath.push(...path);
+  }
+
+  const path = dedupeRoutePoints(mergedPath);
+  const distanceM = Number(raw.distance);
+  const durationSec = Number(raw.time);
+  if (!Number.isFinite(distanceM) || distanceM <= 0) return null;
+
+  return {
+    summary: {
+      distanceM,
+      durationSec:
+        Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0,
+    },
+    steps,
+    path: path.length >= 2 ? path : [start, end],
+  };
+}
+
+export async function planWalkingRoute(
+  amap: any,
+  map: any,
+  start: RoutePoint,
+  end: RoutePoint,
+): Promise<WalkingRoute> {
+  await ensureAmapPlugins(amap, ["AMap.Walking"]);
+  return new Promise((resolve, reject) => {
+    if (typeof amap?.Walking !== "function") {
+      reject(new Error("高德步行路线插件未就绪，请稍后重试"));
+      return;
+    }
+    let walking: any;
+    try {
+      walking = new amap.Walking({
+        map,
+        hideMarkers: true,
+        autoFitView: false,
+      });
+    } catch {
+      reject(new Error("高德步行路线插件初始化失败"));
+      return;
+    }
+
+    const clearPluginOverlay = () => {
+      try {
+        walking?.clear?.();
+      } catch {
+        /* ignore */
+      }
+    };
+
+    walking.search(
+      [start.lng, start.lat],
+      [end.lng, end.lat],
+      (status: string, result: any) => {
+        if (status === "complete") {
+          const rawRoute = Array.isArray(result?.routes)
+            ? result.routes[0]
+            : null;
+          const route = extractWalkingRoute(rawRoute, start, end);
+          // 路线改由页面自行绘制（便于实时进度与重新规划），先清理插件默认覆盖物
+          clearPluginOverlay();
+          if (!route) {
+            reject(new Error("未获取到可用的步行路线"));
+            return;
+          }
+          resolve(route);
+          return;
+        }
+        clearPluginOverlay();
+        if (status === "no_data") {
+          reject(new Error("未找到可用的步行路线"));
           return;
         }
         const info =
