@@ -136,7 +136,7 @@ export function useDesktopWidget() {
     { deep: true },
   );
 
-  // ── 小组件外观配置同步（自定义车辆名称 / 模型图片） ──
+  // ── 小组件外观配置同步（自定义车辆名称 / 模型图片，与 App 首页共用同一份配置） ──
   let configTimer: ReturnType<typeof setTimeout> | null = null;
 
   function buildWidgetConfig(): { name: string; image: string } {
@@ -144,8 +144,7 @@ export function useDesktopWidget() {
     if (!current) return { name: "", image: "" };
     const id = current.id;
     const name = (settings.vehicleNames[id] ?? "").trim();
-    const saved = settings.widgetImages[id] ?? "";
-    const image = saved === "@home" ? (settings.carPhotos[id] ?? "") : saved;
+    const image = settings.carPhotos[id] ?? "";
     return { name, image };
   }
 
@@ -173,7 +172,6 @@ export function useDesktopWidget() {
         session.loggedIn,
         id,
         id ? (settings.vehicleNames[id] ?? "") : "",
-        id ? (settings.widgetImages[id] ?? "") : "",
         id ? (settings.carPhotos[id] ?? "") : "",
       ];
     },

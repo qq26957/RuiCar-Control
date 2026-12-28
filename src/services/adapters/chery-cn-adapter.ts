@@ -64,6 +64,12 @@ import {
   parseCheryTripPayload,
 } from "@/services/chery-cn-trips";
 import { listDateKeys } from "@/utils/dates";
+import { getAbnormalTyres, TYRE_LOW_KPA, tyreAlertDetail } from "@/utils/tyre";
+import {
+  isVolt12Abnormal,
+  normalizeVolt12,
+  volt12AlertDetail,
+} from "@/utils/volt12";
 
 /* ------------------------------ 协议常量 ------------------------------ */
 
@@ -719,15 +725,21 @@ function buildAlerts(status: VehicleStatus): VehicleAlert[] {
       time: now,
     });
   }
-  if (
-    Object.values(status.tyres).some(
-      (t) => t.status === "low" || t.status === "incompatible",
-    )
-  ) {
+  if (getAbnormalTyres(status.tyres).length > 0) {
     alerts.push({
       id: "tyre-warn",
-      level: "warn",
+      level: "danger",
       title: "轮胎气压异常",
+      detail: tyreAlertDetail(status.tyres),
+      time: now,
+    });
+  }
+  if (isVolt12Abnormal(status.volt12)) {
+    alerts.push({
+      id: "low-volt12",
+      level: "warn",
+      title: "12V 蓄电池电压偏低",
+      detail: volt12AlertDetail(status.volt12),
       time: now,
     });
   }
@@ -1065,7 +1077,7 @@ function buildStatus(
     const alarm = int(...alarmNames);
     let status: TyreStatus = "unknown";
     if (alarm !== undefined && alarm !== 0) status = "low";
-    else if (kpa !== null) status = kpa < 190 ? "low" : "normal";
+    else if (kpa !== null) status = kpa < TYRE_LOW_KPA ? "low" : "normal";
     return { pressureKpa: kpa, status };
   };
   const tyres: TyreSet = {
@@ -1209,14 +1221,15 @@ function buildStatus(
         "insideTemperature",
         "incarTemperature",
       ) ?? null,
-    volt12:
+    volt12: normalizeVolt12(
       number(
         "batteryVoltage",
         "lowVoltageBattery",
         "voltage12v",
         "12vVoltage",
         "lowPressureVoltage",
-      ) ?? null,
+      ),
+    ),
     speedKmh: number("speedCar", "speed", "vehicleSpeed") ?? null,
     doors,
     windows,

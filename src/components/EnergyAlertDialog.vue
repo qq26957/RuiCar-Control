@@ -14,10 +14,10 @@
           <span class="energy-alert-icon" aria-hidden="true">
             <span class="energy-alert-pulse" />
             <span class="energy-alert-pulse delay" />
-            <AppIcon name="bolt" :size="26" />
+            <AppIcon :name="dialogIcon" :size="26" />
           </span>
-          <div id="energy-alert-title" class="energy-alert-title">能源告警</div>
-          <div class="energy-alert-sub">{{ vehicleName }} · 能源储量偏低</div>
+          <div id="energy-alert-title" class="energy-alert-title">{{ dialogTitle }}</div>
+          <div class="energy-alert-sub">{{ dialogSub }}</div>
 
           <div class="energy-alert-list">
             <div
@@ -27,14 +27,20 @@
               :class="notice.kind"
             >
               <span class="energy-alert-item-icon">
-                <AppIcon :name="notice.kind === 'battery' ? 'bolt' : 'fuel'" :size="16" />
+                <AppIcon :name="noticeIcon(notice)" :size="16" />
               </span>
               <div class="energy-alert-item-main">
                 <div class="energy-alert-item-title">{{ notice.title }}</div>
                 <div class="energy-alert-item-desc">{{ notice.detail }}</div>
               </div>
-              <span class="energy-alert-item-value">
-                {{ Math.round(notice.percent) }}<i>%</i>
+              <span
+                class="energy-alert-item-value"
+                :class="{ text: notice.kind === 'tyre' }"
+              >
+                <template v-if="notice.kind === 'tyre'">异常</template>
+                <template v-else>
+                  {{ Math.round(notice.percent) }}<i>%</i>
+                </template>
               </span>
             </div>
           </div>
@@ -60,6 +66,7 @@ import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import { hapticTap } from '@/services/native'
 import { useEnergyAlertStore } from '@/stores/energyAlert'
+import type { EnergyNotice } from '@/stores/notices'
 import { useSettingsStore } from '@/stores/settings'
 
 const router = useRouter()
@@ -69,9 +76,38 @@ const energyAlert = useEnergyAlertStore()
 const notices = computed(() => energyAlert.popupNotices)
 const visible = computed(() => energyAlert.popupVisible && notices.value.length > 0)
 const vehicleName = computed(() => notices.value[0]?.vehicleName || '我的座驾')
+const hasTyre = computed(() => notices.value.some((n) => n.kind === 'tyre'))
+const hasEnergy = computed(() =>
+  notices.value.some((n) => n.kind === 'battery' || n.kind === 'fuel'),
+)
+const dialogTitle = computed(() => {
+  if (!hasTyre.value) return '能源告警'
+  return hasEnergy.value ? '车辆告警' : '胎压告警'
+})
+const dialogSub = computed(() => {
+  if (!hasTyre.value) return `${vehicleName.value} · 能源储量偏低`
+  return hasEnergy.value
+    ? `${vehicleName.value} · 胎压及能源异常`
+    : `${vehicleName.value} · 胎压低于安全阈值`
+})
+const dialogIcon = computed(() => {
+  if (hasTyre.value) return hasEnergy.value ? 'shield' : 'tyre'
+  return 'bolt'
+})
+
+function noticeIcon(notice: EnergyNotice): string {
+  if (notice.kind === 'tyre') return 'tyre'
+  return notice.kind === 'battery' ? 'bolt' : 'fuel'
+}
 
 const advice = computed(() => {
   const kinds = new Set(notices.value.map((n) => n.kind))
+  if (kinds.has('tyre')) {
+    if (kinds.has('battery') || kinds.has('fuel')) {
+      return '建议尽快检查轮胎气压并补充能源，确保行车安全。'
+    }
+    return '建议尽快检查轮胎气压并补充至标准值，避免影响行车安全。'
+  }
   if (kinds.has('battery') && kinds.has('fuel')) {
     return '建议尽快充电并加油，避免电量或燃油耗尽影响行程。'
   }
@@ -276,6 +312,11 @@ function goMessages() {
   font-size: 11px;
   font-style: normal;
   font-weight: 700;
+}
+
+.energy-alert-item-value.text {
+  font-size: 13px;
+  letter-spacing: 0;
 }
 
 .energy-alert-advice {

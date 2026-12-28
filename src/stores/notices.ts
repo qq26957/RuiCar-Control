@@ -1,11 +1,12 @@
 import { defineStore } from "pinia";
 import type { AlertLevel, VehicleInfo } from "@/types/vehicle";
 import { storage } from "@/utils/storage";
+import { TYRE_LOW_KPA } from "@/utils/tyre";
 
 const STORAGE_KEY = "chery:energy-notices:v1";
 const MAX_NOTICES = 30;
 
-export type EnergyNoticeKind = "battery" | "fuel";
+export type EnergyNoticeKind = "battery" | "fuel" | "tyre";
 
 export interface EnergyNotice {
   id: string;
@@ -17,7 +18,7 @@ export interface EnergyNotice {
   title: string;
   detail: string;
   percent: number;
-  /** 告警阈值（电量 10% / 油量 5%） */
+  /** 告警阈值（电量 10% / 油量 5% / 胎压 190 kPa） */
   threshold: number;
   time: number;
   read: boolean;
@@ -25,7 +26,9 @@ export interface EnergyNotice {
 
 export interface EnergyNoticeInput {
   kind: EnergyNoticeKind;
-  percent: number;
+  percent?: number;
+  /** 胎压异常等非百分比告警的补充描述 */
+  detail?: string;
 }
 
 function clampPercent(value: number): number {
@@ -37,7 +40,23 @@ function buildNotice(
   input: EnergyNoticeInput,
   time: number,
 ): EnergyNotice {
-  const percent = clampPercent(input.percent);
+  if (input.kind === "tyre") {
+    return {
+      id: `energy-${vehicle.id}-tyre`,
+      vehicleId: vehicle.id,
+      vehicleName: vehicle.name || "我的座驾",
+      vehiclePlate: vehicle.plate || "",
+      kind: "tyre",
+      level: "danger",
+      title: "轮胎气压异常",
+      detail: input.detail || "检测到轮胎气压异常，请尽快检查胎压",
+      percent: 0,
+      threshold: TYRE_LOW_KPA,
+      time,
+      read: false,
+    };
+  }
+  const percent = clampPercent(input.percent ?? 0);
   const isBattery = input.kind === "battery";
   return {
     id: `energy-${vehicle.id}-${input.kind}`,
@@ -64,16 +83,26 @@ function normalizeNotices(value: unknown): EnergyNotice[] {
     if (!raw || typeof raw !== "object") continue;
     const item = raw as Partial<EnergyNotice>;
     if (typeof item.id !== "string" || !item.id) continue;
-    if (item.kind !== "battery" && item.kind !== "fuel") continue;
-    if (typeof item.percent !== "number" || !Number.isFinite(item.percent))
+    if (item.kind !== "battery" && item.kind !== "fuel" && item.kind !== "tyre")
+      continue;
+    const isTyre = item.kind === "tyre";
+    if (
+      !isTyre &&
+      (typeof item.percent !== "number" || !Number.isFinite(item.percent))
+    )
       continue;
     const isBattery = item.kind === "battery";
+    const defaultLevel: AlertLevel = isTyre || isBattery ? "danger" : "warn";
     const level: AlertLevel =
       item.level === "danger" || item.level === "warn" || item.level === "info"
         ? item.level
-        : isBattery
-          ? "danger"
-          : "warn";
+        : defaultLevel;
+    const defaultTitle = isTyre
+      ? "轮胎气压异常"
+      : isBattery
+        ? "动力电池电量过低"
+        : "燃油油量过低";
+    const defaultThreshold = isTyre ? TYRE_LOW_KPA : isBattery ? 10 : 5;
     result.push({
       id: item.id,
       vehicleId: typeof item.vehicleId === "string" ? item.vehicleId : "",
@@ -88,17 +117,13 @@ function normalizeNotices(value: unknown): EnergyNotice[] {
       title:
         typeof item.title === "string" && item.title
           ? item.title
-          : isBattery
-            ? "动力电池电量过低"
-            : "燃油油量过低",
+          : defaultTitle,
       detail: typeof item.detail === "string" ? item.detail : "",
-      percent: clampPercent(item.percent),
+      percent: isTyre ? 0 : clampPercent(item.percent ?? 0),
       threshold:
         typeof item.threshold === "number" && Number.isFinite(item.threshold)
           ? item.threshold
-          : isBattery
-            ? 10
-            : 5,
+          : defaultThreshold,
       time:
         typeof item.time === "number" && Number.isFinite(item.time)
           ? item.time

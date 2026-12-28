@@ -216,7 +216,7 @@
           </div>
         </div>
 
-        <div class="hero-stats">
+        <div class="hero-stats" :class="{ 'two-cols': !hasVolt12 }">
           <div class="stat">
             <span class="stat-val">{{ formatKm(status.odometerKm) }}</span>
             <span class="stat-label">总里程</span>
@@ -225,9 +225,12 @@
             <span class="stat-val">{{ formatTemp(outsideTempC) }}</span>
             <span class="stat-label" :title="outsideTempHint">车外温度</span>
           </div>
-          <div class="stat">
-            <span class="stat-val">{{ status.volt12 !== null ? `${status.volt12.toFixed(1)}V` : '--' }}</span>
-            <span class="stat-label">12V 电瓶</span>
+          <div v-if="hasVolt12" class="stat volt12" :class="{ alert: volt12Abnormal }">
+            <span class="stat-val">{{ volt12Value !== null ? `${volt12Value.toFixed(1)}V` : '' }}</span>
+            <span class="stat-label">
+              <AppIcon v-if="volt12Abnormal" name="info" :size="11" />
+              {{ volt12Abnormal ? '12V 电瓶异常' : '12V 电瓶' }}
+            </span>
           </div>
         </div>
       </template>
@@ -409,7 +412,7 @@
         @action="router.push('/messages')"
       >
         <div class="card alerts-card">
-          <div v-for="a in status.alerts.slice(0, 3)" :key="a.id" class="alert-item">
+          <div v-for="a in status.alerts.slice(0, 3)" :key="a.id" class="alert-item" :class="a.level">
             <span class="alert-dot" :class="a.level" />
             <div class="alert-main">
               <div class="alert-title">{{ a.title }}</div>
@@ -485,6 +488,8 @@ import { useVehicleStore } from '@/stores/vehicle'
 import { hapticSuccess, hapticTap } from '@/services/native'
 import { formatKm, formatPressure, formatRelative, formatTemp } from '@/utils/format'
 import { inferVehicleBodyType, VEHICLE_BODY_LABELS } from '@/utils/vehicleBody'
+import { isTyreAbnormal, TYRE_POSITIONS } from '@/utils/tyre'
+import { isVolt12Abnormal, normalizeVolt12 } from '@/utils/volt12'
 import type { WindowPos } from '@/types/vehicle'
 
 const router = useRouter()
@@ -502,6 +507,10 @@ const blinking = ref(false)
 const resolvedTheme = useResolvedTheme()
 
 const status = computed(() => vehicle.status)
+const volt12Value = computed(() => normalizeVolt12(status.value?.volt12))
+/** 云端未上报 12V 电压时直接隐藏该模块 */
+const hasVolt12 = computed(() => volt12Value.value !== null)
+const volt12Abnormal = computed(() => isVolt12Abnormal(volt12Value.value))
 const currentVehicle = computed(() => session.currentVehicle)
 const chargingActive = computed(
   () => vehicle.capabilities.charging && Boolean(status.value?.charging.active),
@@ -722,15 +731,9 @@ const statusItems = computed(() => {
 const tyreList = computed(() => {
   const t = status.value?.tyres
   if (!t) return []
-  const map: Array<{ key: string; label: string }> = [
-    { key: 'fl', label: '左前' },
-    { key: 'fr', label: '右前' },
-    { key: 'rl', label: '左后' },
-    { key: 'rr', label: '右后' },
-  ]
-  return map.map(({ key, label }) => {
-    const info = (t as any)[key]
-    const alert = info.status === 'low' || info.status === 'incompatible'
+  return TYRE_POSITIONS.map(({ key, label }) => {
+    const info = t[key]
+    const alert = isTyreAbnormal(info)
     let text = '--'
     let unit = '未上报'
     if (info.pressureKpa !== null) {
@@ -1764,6 +1767,10 @@ function pendingCommandActive() {
   border-top: 1px solid var(--line);
 }
 
+.hero-stats.two-cols {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 /* 充电中：卡片内充电功率与预计剩余时间 */
 .hero-charge-strip {
   position: relative;
@@ -1822,8 +1829,45 @@ function pendingCommandActive() {
 }
 
 .stat-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   font-size: 11px;
   color: var(--text-3);
+}
+
+.stat.volt12 {
+  margin: -5px 4px;
+  padding: 5px 4px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+}
+
+.stat.volt12.alert {
+  border-color: rgba(var(--red-rgb), 0.5);
+  background: var(--red-soft);
+  animation: volt12-alert-glow 1.8s ease-in-out infinite;
+}
+
+.stat.volt12.alert .stat-val,
+.stat.volt12.alert .stat-label {
+  color: var(--red);
+}
+
+.stat.volt12.alert .stat-val {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+@keyframes volt12-alert-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(var(--red-rgb), 0.16), 0 4px 14px rgba(var(--red-rgb), 0.16);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(var(--red-rgb), 0.34), 0 4px 18px rgba(var(--red-rgb), 0.38);
+  }
 }
 
 .load-error {
@@ -2074,8 +2118,8 @@ function pendingCommandActive() {
 }
 
 .tyre.alert {
-  border-color: rgba(var(--amber-rgb), 0.4);
-  background: var(--amber-soft);
+  border-color: rgba(var(--red-rgb), 0.48);
+  background: var(--red-soft);
 }
 
 .tyre-pos {
@@ -2088,8 +2132,13 @@ function pendingCommandActive() {
   font-weight: 700;
 }
 
+.tyre.alert .tyre-pos,
+.tyre.alert .tyre-unit {
+  color: var(--red);
+}
+
 .tyre.alert .tyre-val {
-  color: var(--amber);
+  color: var(--red);
 }
 
 .tyre-unit {
@@ -2133,6 +2182,10 @@ function pendingCommandActive() {
 .alert-title {
   font-size: 13px;
   font-weight: 600;
+}
+
+.alert-item.danger .alert-title {
+  color: var(--red);
 }
 
 .alert-detail {

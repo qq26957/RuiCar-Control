@@ -7,12 +7,8 @@
           {{ currentVehicle?.name || '我的座驾' }} ·
           {{ alerts.length ? `${alerts.length} 条车辆提醒` : '暂无车辆提醒' }} ·
           {{
-            energyAlertEnabled
-              ? notices.notices.length
-                ? `${notices.notices.length} 条能源告警`
-                : '暂无能源告警'
-              : '能源告警已关闭'
-          }} · 保养提醒：{{ maintenanceHeadline }}
+            notices.notices.length ? `${notices.notices.length} 条告警消息` : '暂无告警消息'
+          }}{{ energyAlertEnabled ? '' : '（能源告警已关闭）' }} · 保养提醒：{{ maintenanceHeadline }}
         </div>
       </div>
       <button
@@ -35,12 +31,12 @@
       <div
         class="summary-item"
         :class="{
-          active: energyAlertEnabled && notices.unreadCount > 0,
-          off: !energyAlertEnabled,
+          active: notices.unreadCount > 0,
+          off: !energyAlertEnabled && !hasTyreNotice,
         }"
       >
-        <span class="summary-num">{{ energyAlertEnabled ? notices.notices.length : '—' }}</span>
-        <span class="summary-label">能源告警</span>
+        <span class="summary-num">{{ notices.notices.length }}</span>
+        <span class="summary-label">告警消息</span>
       </div>
       <div class="summary-item">
         <span class="summary-num">{{ warnCount }}</span>
@@ -52,16 +48,16 @@
       </div>
     </div>
 
-    <!-- ============ 能源告警 ============ -->
+    <!-- ============ 告警消息（能源低量 + 胎压异常） ============ -->
     <SectionCard
-      v-if="energyAlertEnabled"
-      title="能源告警"
+      v-if="energyAlertEnabled || visibleNotices.length"
+      title="告警消息"
       :action-text="notices.notices.length ? '清空' : undefined"
       @action="clearNotices"
     >
-      <div v-if="notices.notices.length" class="card notice-card">
+      <div v-if="visibleNotices.length" class="card notice-card">
         <button
-          v-for="n in notices.notices"
+          v-for="n in visibleNotices"
           :key="n.id"
           type="button"
           class="notice-row"
@@ -69,13 +65,15 @@
           @click="openNotice(n)"
         >
           <span class="notice-icon" :class="n.kind">
-            <AppIcon :name="n.kind === 'battery' ? 'bolt' : 'fuel'" :size="18" />
+            <AppIcon :name="noticeIcon(n)" :size="18" />
           </span>
           <span class="notice-main">
             <span class="notice-title-row">
               <span class="notice-title">{{ n.title }}</span>
               <span v-if="!n.read" class="notice-unread" aria-label="未读" />
-              <span class="notice-percent">{{ Math.round(n.percent) }}%</span>
+              <span class="notice-percent" :class="{ text: n.kind === 'tyre' }">
+                {{ noticeValue(n) }}
+              </span>
             </span>
             <span class="notice-detail">{{ n.detail }}</span>
             <span class="notice-meta">
@@ -90,9 +88,9 @@
 
       <div v-else class="card empty-card compact">
         <span class="empty-icon"><AppIcon name="bell" :size="24" /></span>
-        <div class="empty-title">暂无能源告警</div>
+        <div class="empty-title">暂无告警消息</div>
         <p class="empty-desc">
-          首次打开 App 时若电量低于 10% 或油量低于 5%，能源告警消息会保存在这里，可点开查看详情。
+          首次打开 App 时若电量低于 10%、油量低于 5%，或检测到胎压异常，告警消息会保存在这里，可点开查看详情。
         </p>
       </div>
     </SectionCard>
@@ -250,7 +248,7 @@
     >
       <div v-if="selectedNotice" class="notice-detail-panel" :class="selectedNotice.kind">
         <span class="notice-detail-emblem" :class="selectedNotice.kind">
-          <AppIcon :name="selectedNotice.kind === 'battery' ? 'bolt' : 'fuel'" :size="26" />
+          <AppIcon :name="noticeIcon(selectedNotice)" :size="26" />
         </span>
         <div class="notice-detail-title">{{ selectedNotice.title }}</div>
         <div class="notice-detail-badges">
@@ -262,7 +260,7 @@
             {{ selectedNotice.vehiclePlate }}
           </span>
         </div>
-        <div class="notice-detail-gauge">
+        <div v-if="selectedNotice.kind !== 'tyre'" class="notice-detail-gauge">
           <span class="notice-detail-value">
             {{ Math.round(selectedNotice.percent) }}<i>%</i>
           </span>
@@ -279,10 +277,10 @@
           <span>{{ formatTime(selectedNotice.time) }}</span>
           <span>{{ formatRelative(selectedNotice.time) }}</span>
         </div>
-        <div class="notice-detail-actions">
+        <div class="notice-detail-actions" :class="{ single: selectedNotice.kind === 'tyre' }">
           <van-button block round plain @click="detailVisible = false">关闭</van-button>
-          <van-button block round type="primary" @click="goLocation">
-            查找附近{{ selectedNotice.kind === 'battery' ? '充电站' : '加油站' }}
+          <van-button block round type="primary" @click="onNoticePrimary">
+            {{ noticePrimaryLabel }}
           </van-button>
         </div>
       </div>
@@ -318,7 +316,7 @@ const notices = useNoticesStore()
 const settings = useSettingsStore()
 const maintenance = useMaintenanceStore()
 
-type AlertTone = 'amber' | 'blue'
+type AlertTone = 'red' | 'amber' | 'blue'
 /** 车控页定位锚点：车窗 / 天窗 / 后备箱 / 门锁 */
 type AlertFocus = 'windows' | 'sunroof' | 'trunk' | 'lock'
 interface AlertAction {
@@ -331,7 +329,7 @@ interface AlertRow extends VehicleAlert {
   action?: AlertAction
 }
 
-/** 高一级（橙色）告警：车窗、天窗、后备箱、解锁；其余提醒均为蓝色 */
+/** 高一级（橙色）告警：车窗、天窗、后备箱、解锁；严重告警为红色，其余提醒为蓝色 */
 const ALERT_ACTIONS: Record<string, AlertAction> = {
   'window-open': { label: '去关闭', focus: 'windows' },
   'sunroof-open': { label: '去关闭', focus: 'sunroof' },
@@ -343,7 +341,9 @@ const ALERT_ICONS: Record<string, string> = {
   'sunroof-open': 'sunroof',
   'trunk-open': 'trunk',
   unlocked: 'unlock',
+  'tyre-warn': 'tyre',
 }
+const ALERT_TONE_ORDER: Record<AlertTone, number> = { red: 0, amber: 1, blue: 2 }
 
 const detailVisible = ref(false)
 const selectedNotice = ref<EnergyNotice | null>(null)
@@ -352,25 +352,31 @@ const currentVehicle = computed(() => session.currentVehicle)
 const status = computed(() => vehicle.status)
 /** 「不提醒」模式下不再展示能源告警框 */
 const energyAlertEnabled = computed(() => settings.energyAlertMode !== 'none')
+/** 胎压异常消息属于严重告警，不受能源低量告警开关影响 */
+const visibleNotices = computed(() =>
+  notices.notices.filter((n) => n.kind === 'tyre' || energyAlertEnabled.value),
+)
+const hasTyreNotice = computed(() => notices.notices.some((n) => n.kind === 'tyre'))
 
 const alerts = computed<AlertRow[]>(() => {
   const order: Record<AlertLevel, number> = { danger: 0, warn: 1, info: 2 }
   const rows = (vehicle.status?.alerts ?? []).map<AlertRow>((a) => {
     const action = ALERT_ACTIONS[a.id]
+    const tone: AlertTone = a.level === 'danger' ? 'red' : action ? 'amber' : 'blue'
     return {
       ...a,
-      tone: action ? 'amber' : 'blue',
+      tone,
       icon: ALERT_ICONS[a.id] ?? iconFor(a.level),
       action,
     }
   })
   return rows.sort((a, b) => {
-    if (a.tone !== b.tone) return a.tone === 'amber' ? -1 : 1
+    if (a.tone !== b.tone) return ALERT_TONE_ORDER[a.tone] - ALERT_TONE_ORDER[b.tone]
     return order[a.level] - order[b.level]
   })
 })
 
-const warnCount = computed(() => alerts.value.filter((a) => a.tone === 'amber').length)
+const warnCount = computed(() => alerts.value.filter((a) => a.tone !== 'blue').length)
 
 /** 操作记录仅展示近 7 天 */
 const activityLogs = computed(() => {
@@ -425,12 +431,29 @@ function levelPillClass(level: AlertLevel): string {
   return 'accent'
 }
 
+function noticeIcon(notice: EnergyNotice): string {
+  if (notice.kind === 'tyre') return 'tyre'
+  return notice.kind === 'battery' ? 'bolt' : 'fuel'
+}
+
+function noticeValue(notice: EnergyNotice): string {
+  return notice.kind === 'tyre' ? '异常' : `${Math.round(notice.percent)}%`
+}
+
 function noticeAdvice(notice: EnergyNotice): string {
+  if (notice.kind === 'tyre') {
+    return '请尽快检查轮胎气压，将胎压补充至标准值后再行驶，避免影响行车安全。'
+  }
   if (notice.kind === 'battery') {
     return '建议尽快连接充电桩补电，避免电量耗尽导致车辆进入深度休眠或动力受限。'
   }
   return '建议尽快前往附近加油站加油，避免燃油耗尽影响行程。'
 }
+
+const noticePrimaryLabel = computed(() => {
+  if (selectedNotice.value?.kind === 'tyre') return '查看胎压监测'
+  return `查找附近${selectedNotice.value?.kind === 'battery' ? '充电站' : '加油站'}`
+})
 
 function openNotice(notice: EnergyNotice) {
   selectedNotice.value = notice
@@ -438,8 +461,13 @@ function openNotice(notice: EnergyNotice) {
   if (!notice.read) void notices.markRead(notice.id)
 }
 
-function goLocation() {
+function onNoticePrimary() {
+  const kind = selectedNotice.value?.kind
   detailVisible.value = false
+  if (kind === 'tyre') {
+    router.push('/home')
+    return
+  }
   router.push('/location')
 }
 
@@ -451,15 +479,15 @@ function goFix(focus: AlertFocus) {
 async function clearNotices() {
   try {
     await showConfirmDialog({
-      title: '清空能源告警',
-      message: '确定清空全部能源告警消息吗？',
+      title: '清空告警消息',
+      message: '确定清空全部告警消息吗？',
       confirmButtonText: '清空',
     })
   } catch {
     return
   }
   await notices.clear()
-  showToast('能源告警消息已清空')
+  showToast('告警消息已清空')
 }
 
 async function manualRefresh() {
@@ -626,6 +654,10 @@ onMounted(() => {
   font-weight: 800;
   color: var(--red);
   font-variant-numeric: tabular-nums;
+}
+
+.notice-percent.text {
+  font-size: 11.5px;
 }
 
 .notice-row .notice-icon.fuel ~ .notice-main .notice-percent {
@@ -815,6 +847,10 @@ onMounted(() => {
   background: var(--amber-soft);
   color: var(--amber);
 }
+.alert-icon.red {
+  background: var(--red-soft);
+  color: var(--red);
+}
 .alert-icon.blue {
   background: var(--accent-soft);
   color: var(--accent);
@@ -839,6 +875,9 @@ onMounted(() => {
 .alert-title.amber {
   color: var(--amber);
 }
+.alert-title.red {
+  color: var(--red);
+}
 .alert-title.blue {
   color: var(--accent);
 }
@@ -855,6 +894,10 @@ onMounted(() => {
 .alert-level.amber {
   background: var(--amber-soft);
   color: var(--amber);
+}
+.alert-level.red {
+  background: var(--red-soft);
+  color: var(--red);
 }
 .alert-level.blue {
   background: var(--accent-soft);

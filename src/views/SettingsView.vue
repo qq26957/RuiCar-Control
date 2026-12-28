@@ -169,11 +169,11 @@
         <button type="button" class="list-row pressable as-button" @click="openWidgetImageSheet">
           <span class="row-icon"><AppIcon name="image" :size="18" /></span>
           <div class="row-main">
-            <div class="row-title">小组件模型图片</div>
+            <div class="row-title">车辆模型图片</div>
             <div class="row-desc ellipsis">{{ widgetImageStatus }}</div>
           </div>
           <span v-if="widgetImagePreview" class="widget-image-thumb">
-            <img :src="widgetImagePreview" alt="小组件模型预览" />
+            <img :src="widgetImagePreview" alt="车辆模型预览" />
           </span>
           <AppIcon name="chevronRight" :size="16" class="dim" />
         </button>
@@ -822,8 +822,8 @@ const vehicleNameDraft = ref('')
 const pinningType = ref<DesktopWidgetType | ''>('')
 const showWidgetImageSheet = ref(false)
 const widgetImageInput = ref<HTMLInputElement | null>(null)
-const MAX_WIDGET_IMAGE_EDGE = 480
-const MAX_WIDGET_IMAGE_CHARS = 180000
+const MAX_WIDGET_IMAGE_EDGE = 900
+const MAX_WIDGET_IMAGE_CHARS = 420000
 
 const currentVehicleId = computed(() => currentVehicle.value?.id ?? '')
 const vehicleSavedName = computed(() =>
@@ -832,21 +832,16 @@ const vehicleSavedName = computed(() =>
 const vehicleNameDirty = computed(
   () => vehicleNameDraft.value.trim().slice(0, 16) !== vehicleSavedName.value,
 )
-const widgetImageValue = computed(() =>
-  currentVehicleId.value ? (settings.widgetImages[currentVehicleId.value] ?? '') : '',
-)
+/** 车辆模型图片：App 首页与桌面小组件共用同一张图片 */
 const homeCarPhoto = computed(() =>
   currentVehicleId.value ? (settings.carPhotos[currentVehicleId.value] ?? '') : '',
 )
-const widgetImagePreview = computed(() =>
-  widgetImageValue.value === '@home' ? homeCarPhoto.value : widgetImageValue.value,
-)
+const widgetImagePreview = computed(() => homeCarPhoto.value)
 const widgetBodyLabel = computed(
   () => VEHICLE_BODY_LABELS[inferVehicleBodyType(currentVehicle.value)],
 )
 const widgetImageStatus = computed(() => {
-  if (widgetImageValue.value === '@home' && homeCarPhoto.value) return '跟随首页车辆照片'
-  if (widgetImageValue.value && widgetImageValue.value !== '@home') return '自定义图片'
+  if (homeCarPhoto.value) return '已设置 · 首页与小组件同步'
   return `自动（${widgetBodyLabel.value} 内置模型）`
 })
 const widgetImageSheetDesc = computed(
@@ -857,17 +852,10 @@ const widgetImageActions = computed(() => {
   const actions: { key: string; name: string; subname: string }[] = [
     { key: 'auto', name: '自动车型模型', subname: '按车型展示内置拟态模型' },
   ]
-  if (homeCarPhoto.value) {
-    actions.push({
-      key: 'home',
-      name: '跟随首页车辆照片',
-      subname: '与首页车辆卡片使用同一张照片',
-    })
-  }
   actions.push({
     key: 'pick',
     name: '从相册选择图片',
-    subname: '选择一张本地图片作为小组件车图',
+    subname: '同时同步到 App 首页与桌面小组件',
   })
   return actions
 })
@@ -1111,8 +1099,6 @@ function onWidgetImageAction(action: unknown) {
   const key = (action as { key?: string } | null)?.key
   if (key === 'auto') {
     void setWidgetImage('')
-  } else if (key === 'home') {
-    void setWidgetImage('@home')
   } else if (key === 'pick') {
     const input = widgetImageInput.value
     if (!input) return
@@ -1124,10 +1110,10 @@ function onWidgetImageAction(action: unknown) {
 async function setWidgetImage(value: string) {
   const id = currentVehicleId.value
   if (!id) return
-  await settings.setWidgetImage(id, value)
+  if (value.startsWith('data:image/')) await settings.setCarPhoto(id, value)
+  else await settings.clearCarPhoto(id)
   hapticTap(settings.hapticEnabled)
-  if (value === '@home') showToast('小组件将跟随首页车辆照片')
-  else if (value) showToast('已更换小组件模型图片')
+  if (value) showToast('已更换车辆模型图片，首页与小组件已同步')
   else showToast('已恢复自动车型模型')
 }
 
@@ -1144,9 +1130,9 @@ async function onWidgetImageChange(event: Event) {
       fill: '#ffffff',
       maxFileMb: 20,
     })
-    await settings.setWidgetImage(id, image)
+    await settings.setCarPhoto(id, image)
     hapticTap(settings.hapticEnabled)
-    showToast('已更换小组件模型图片')
+    showToast('已更换车辆模型图片，首页与小组件已同步')
   } catch (error) {
     showToast(error instanceof Error ? error.message : '图片处理失败，请重试')
   }

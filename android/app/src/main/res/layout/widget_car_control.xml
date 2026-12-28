@@ -9,7 +9,7 @@
     android:paddingStart="16dp"
     android:paddingTop="14dp"
     android:paddingEnd="16dp"
-    android:paddingBottom="12dp">
+    android:paddingBottom="14dp">
 
     <!-- 顶部：车名 + 设置入口（车名横向延伸到齿轮左侧，避免过早省略） -->
     <LinearLayout
@@ -54,7 +54,7 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1.1"
+            android:layout_weight="1"
             android:orientation="vertical">
 
             <TextView
@@ -150,7 +150,7 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            android:layout_weight="1.2"
             android:orientation="vertical">
 
             <ImageView
@@ -159,7 +159,6 @@
                 android:layout_height="0dp"
                 android:layout_weight="1"
                 android:contentDescription="@string/widget_car_image_desc"
-                android:paddingStart="4dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/widget_car_suv" />
         </LinearLayout>
@@ -294,7 +293,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:baselineAligned="false"
         android:orientation="horizontal">
 

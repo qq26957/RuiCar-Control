@@ -25,8 +25,10 @@ import type {
 } from "@/types/vehicle";
 import { sleep, uid } from "@/utils/format";
 import { listDateKeys, parseDateKey } from "@/utils/dates";
+import { getAbnormalTyres, tyreAlertDetail } from "@/utils/tyre";
+import { isVolt12Abnormal, volt12AlertDetail } from "@/utils/volt12";
 
-const STORAGE_KEY = "chery_mock_state_v3";
+const STORAGE_KEY = "chery_mock_state_v4";
 
 interface MockLog {
   id: string;
@@ -67,7 +69,8 @@ function makePhev(): { vehicle: VehicleInfo; status: VehicleStatus } {
       odometerKm: 12846,
       outsideTempC: 26,
       cabinTempC: 28.5,
-      volt12: 12.6,
+      // 演示异常：12V 电瓶电压偏低（低于 11.8V 阈值）
+      volt12: 11.2,
       speedKmh: 0,
       doors: { fl: false, fr: false, rl: false, rr: false },
       windows: { fl: "closed", fr: "closed", rl: "closed", rr: "closed" },
@@ -91,7 +94,8 @@ function makePhev(): { vehicle: VehicleInfo; status: VehicleStatus } {
         targetPercent: 90,
       },
       tyres: {
-        fl: { pressureKpa: 235, status: "normal" },
+        // 演示异常：左前胎压偏低（低于 190 kPa 阈值）
+        fl: { pressureKpa: 172, status: "low" },
         fr: { pressureKpa: 240, status: "normal" },
         rl: { pressureKpa: 238, status: "normal" },
         rr: { pressureKpa: 236, status: "normal" },
@@ -405,15 +409,12 @@ function buildAlerts(
       time: now,
     });
   }
-  const lowTyre = Object.entries(status.tyres).filter(
-    ([, t]) => t.status === "low" || t.status === "incompatible",
-  );
-  if (lowTyre.length > 0) {
+  if (getAbnormalTyres(status.tyres).length > 0) {
     alerts.push({
       id: "tyre-warn",
-      level: "warn",
+      level: "danger",
       title: "轮胎气压异常",
-      detail: "请检查胎压状态",
+      detail: tyreAlertDetail(status.tyres),
       time: now,
     });
   }
@@ -429,12 +430,12 @@ function buildAlerts(
       time: now,
     });
   }
-  if (status.volt12 !== null && status.volt12 < 11.8) {
+  if (isVolt12Abnormal(status.volt12)) {
     alerts.push({
       id: "low-volt12",
       level: "warn",
       title: "12V 蓄电池电压偏低",
-      detail: `当前 ${status.volt12.toFixed(2)} V`,
+      detail: volt12AlertDetail(status.volt12),
       time: now,
     });
   }

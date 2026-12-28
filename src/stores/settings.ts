@@ -72,12 +72,10 @@ export interface SettingsState {
   maintenanceReminderEnabled: boolean;
   /** 是否开启远程控车操作的系统通知推送 */
   controlNotificationEnabled: boolean;
-  /** 各车辆自定义照片（车辆 ID → 压缩后的图片 DataURL） */
+  /** 各车辆自定义照片（车辆 ID → 压缩后的图片 DataURL，App 首页与桌面小组件共用） */
   carPhotos: Record<string, string>;
   /** 各车辆自定义显示名称（车辆 ID → 自定义名称，用于 App 首页与桌面小组件） */
   vehicleNames: Record<string, string>;
-  /** 桌面小组件模型图片（车辆 ID → "@home" 跟随首页车辆照片，或图片 DataURL） */
-  widgetImages: Record<string, string>;
   /** 是否已完成本地设置加载 */
   hydrated: boolean;
 }
@@ -111,7 +109,6 @@ function defaults(): SettingsState {
     controlNotificationEnabled: true,
     carPhotos: {},
     vehicleNames: {},
-    widgetImages: {},
     hydrated: false,
   };
 }
@@ -139,20 +136,8 @@ function normalizeVehicleNames(value: unknown): Record<string, string> {
   return result;
 }
 
-/** 小组件模型图片："@home" 表示跟随首页照片，其余仅保留图片 DataURL */
-function normalizeWidgetImages(value: unknown): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const result: Record<string, string> = {};
-  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    if (
-      typeof val === "string" &&
-      (val === "@home" || val.startsWith("data:image/"))
-    ) {
-      result[key] = val;
-    }
-  }
-  return result;
-}
+/** 旧版本「小组件模型图片」记录（仅用于迁移到统一的 carPhotos） */
+type LegacyWidgetImages = Record<string, string> | undefined;
 
 export const useSettingsStore = defineStore("settings", {
   state: (): SettingsState => defaults(),
@@ -177,8 +162,11 @@ export const useSettingsStore = defineStore("settings", {
   actions: {
     async hydrate() {
       if (this.hydrated) return;
-      const saved = await storage.get<Partial<SettingsState>>(STORAGE_KEY, {});
-      Object.assign(this, { ...defaults(), ...saved, hydrated: true });
+      const saved = await storage.get<
+        Partial<SettingsState> & { widgetImages?: LegacyWidgetImages }
+      >(STORAGE_KEY, {});
+      const { widgetImages: legacyWidgetImages, ...rest } = saved;
+      Object.assign(this, { ...defaults(), ...rest, hydrated: true });
       this.theme = normalizeThemeMode(this.theme);
       this.energyAlertMode = normalizeEnergyAlertMode(this.energyAlertMode);
       this.maintenanceReminderEnabled =
@@ -186,8 +174,19 @@ export const useSettingsStore = defineStore("settings", {
       this.controlNotificationEnabled =
         this.controlNotificationEnabled !== false;
       this.carPhotos = normalizeCarPhotos(this.carPhotos);
+      // 兼容旧版本：小组件独立自定义图片迁移为统一车辆模型图片（首页与小组件同步）
+      if (legacyWidgetImages && typeof legacyWidgetImages === "object") {
+        for (const [id, val] of Object.entries(legacyWidgetImages)) {
+          if (
+            typeof val === "string" &&
+            val.startsWith("data:image/") &&
+            !this.carPhotos[id]
+          ) {
+            this.carPhotos[id] = val;
+          }
+        }
+      }
       this.vehicleNames = normalizeVehicleNames(this.vehicleNames);
-      this.widgetImages = normalizeWidgetImages(this.widgetImages);
     },
     async persist() {
       // 短信验证码仅在本次登录会话内使用，不写入本地存储
@@ -217,15 +216,6 @@ export const useSettingsStore = defineStore("settings", {
       if (trimmed) next[vehicleId] = trimmed;
       else delete next[vehicleId];
       this.vehicleNames = next;
-      await this.persist();
-    },
-    async setWidgetImage(vehicleId: string, value: string) {
-      if (!vehicleId) return;
-      const next = { ...this.widgetImages };
-      if (value === "@home" || value.startsWith("data:image/"))
-        next[vehicleId] = value;
-      else delete next[vehicleId];
-      this.widgetImages = next;
       await this.persist();
     },
     async reset() {

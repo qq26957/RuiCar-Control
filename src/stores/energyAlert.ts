@@ -4,6 +4,7 @@ import { useNoticesStore } from "./notices";
 import { useSessionStore } from "./session";
 import { useSettingsStore } from "./settings";
 import { useVehicleStore } from "./vehicle";
+import { tyreAlertDetail, tyreAlertSignature } from "@/utils/tyre";
 
 /** 电量 / 油量告警阈值（低于该值触发） */
 export const ENERGY_BATTERY_THRESHOLD = 10;
@@ -18,6 +19,9 @@ const FLASH_DURATION_MS = 2600;
  */
 const evaluatedVehicleIds = new Set<string>();
 
+/** 每辆车最近一次已生成消息的胎压异常签名（含轮胎位置与压力，状态变化时重新提醒） */
+const tyreAlertSignatures = new Map<string, string>();
+
 let flashTimer: number | null = null;
 
 export const useEnergyAlertStore = defineStore("energyAlert", {
@@ -30,7 +34,7 @@ export const useEnergyAlertStore = defineStore("energyAlert", {
     popupNotices: [] as EnergyNotice[],
   }),
   actions: {
-    /** 车辆状态首次就绪后调用：按当前提醒设置评估并触发能源告警 */
+    /** 车辆状态就绪后调用：生成胎压异常严重告警消息，并按设置评估能源告警 */
     async evaluate() {
       const settings = useSettingsStore();
       if (!settings.hydrated) return;
@@ -39,40 +43,60 @@ export const useEnergyAlertStore = defineStore("energyAlert", {
       const current = session.currentVehicle;
       const status = vehicle.status;
       if (!current || !status) return;
-      if (evaluatedVehicleIds.has(current.id)) return;
-
-      const isIce = (current.powertrain ?? "PHEV") === "ICE";
-      const hasBatteryData = !isIce && status.batteryPercent !== null;
-      const hasFuelData =
-        (current.powertrain ?? "PHEV") !== "BEV" && status.fuelPercent !== null;
-      // 尚未拿到能源数据时等待下一次状态更新，避免误判为“已检查”
-      if (!hasBatteryData && !hasFuelData) return;
-      evaluatedVehicleIds.add(current.id);
-
-      if (settings.energyAlertMode === "none") return;
-
-      const inputs: EnergyNoticeInput[] = [];
-      if (
-        hasBatteryData &&
-        status.batteryPercent !== null &&
-        status.batteryPercent < ENERGY_BATTERY_THRESHOLD
-      ) {
-        inputs.push({ kind: "battery", percent: status.batteryPercent });
-      }
-      if (
-        hasFuelData &&
-        status.fuelPercent !== null &&
-        status.fuelPercent < ENERGY_FUEL_THRESHOLD
-      ) {
-        inputs.push({ kind: "fuel", percent: status.fuelPercent });
-      }
-      if (!inputs.length) return;
 
       const notices = useNoticesStore();
-      const created = await notices.upsert(current, inputs);
-      if (settings.energyAlertMode !== "popup") return;
+      const freshNotices: EnergyNotice[] = [];
 
-      this.popupNotices = created;
+      // 胎压异常属于严重告警：不受「能源低量告警」设置限制，状态变化时生成对应消息
+      const tyreSignature = tyreAlertSignature(status.tyres);
+      const lastTyreSignature = tyreAlertSignatures.get(current.id) ?? "";
+      if (tyreSignature && tyreSignature !== lastTyreSignature) {
+        tyreAlertSignatures.set(current.id, tyreSignature);
+        const created = await notices.upsert(current, [
+          { kind: "tyre", detail: tyreAlertDetail(status.tyres) },
+        ]);
+        freshNotices.push(...created);
+      } else if (!tyreSignature && lastTyreSignature) {
+        tyreAlertSignatures.delete(current.id);
+      }
+
+      // 能源低量告警：仅在首次拿到能源数据时按设置评估一次，后续自动刷新不重复弹窗
+      if (!evaluatedVehicleIds.has(current.id)) {
+        const isIce = (current.powertrain ?? "PHEV") === "ICE";
+        const hasBatteryData = !isIce && status.batteryPercent !== null;
+        const hasFuelData =
+          (current.powertrain ?? "PHEV") !== "BEV" &&
+          status.fuelPercent !== null;
+        // 尚未拿到能源数据时等待下一次状态更新，避免误判为“已检查”
+        if (hasBatteryData || hasFuelData) {
+          evaluatedVehicleIds.add(current.id);
+          if (settings.energyAlertMode !== "none") {
+            const inputs: EnergyNoticeInput[] = [];
+            if (
+              hasBatteryData &&
+              status.batteryPercent !== null &&
+              status.batteryPercent < ENERGY_BATTERY_THRESHOLD
+            ) {
+              inputs.push({ kind: "battery", percent: status.batteryPercent });
+            }
+            if (
+              hasFuelData &&
+              status.fuelPercent !== null &&
+              status.fuelPercent < ENERGY_FUEL_THRESHOLD
+            ) {
+              inputs.push({ kind: "fuel", percent: status.fuelPercent });
+            }
+            if (inputs.length) {
+              const created = await notices.upsert(current, inputs);
+              freshNotices.push(...created);
+            }
+          }
+        }
+      }
+
+      if (settings.energyAlertMode !== "popup" || !freshNotices.length) return;
+
+      this.popupNotices = freshNotices;
       this.popupVisible = true;
       this.triggerFlash();
     },

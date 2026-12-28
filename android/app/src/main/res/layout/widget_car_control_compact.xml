@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 桌面小组件（紧凑 4x2，两行）：第一行车辆信息 + 车图，第二行车控按钮 -->
+<!-- 桌面小组件（紧凑 4x2，两行）：第一行车辆信息 + 车图，第二行车控按钮。
+     左侧纵向依次为 车名、综合续航 + 状态胶囊、能源剩余量胶囊；右侧放大车模型。固定尺寸不可调整大小。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -7,9 +8,9 @@
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
     android:paddingStart="14dp"
-    android:paddingTop="10dp"
+    android:paddingTop="8dp"
     android:paddingEnd="14dp"
-    android:paddingBottom="10dp">
+    android:paddingBottom="8dp">
 
     <!-- 弹性占位（顶部）：多余高度在 顶部 / 行间 / 底部 三等分，上下与中间留白均衡。
          注意：RemoteViews 只允许 @RemoteView 标注的控件，裸 <View> 未标注会在桌面反序列化时报「组件内部错误」，因此用 FrameLayout 做占位 -->
@@ -18,7 +19,7 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <!-- 第一行：左侧车名/状态/续航/能源 + 右侧车模型 -->
+    <!-- 第一行：左侧车名/状态/综合续航/能源剩余量 + 右侧车模型 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -40,9 +41,8 @@
 
                 <TextView
                     android:id="@+id/widget_car_name"
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:ellipsize="end"
                     android:fontFamily="sans-serif-medium"
                     android:includeFontPadding="false"
@@ -51,6 +51,45 @@
                     android:text="@string/widget_name_empty"
                     android:textColor="#FF2C3A4F"
                     android:textSize="15sp" />
+            </LinearLayout>
+
+            <!-- 综合续航 + 状态胶囊（第二排） -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:baselineAligned="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_range_value"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/widget_value_placeholder"
+                        android:textColor="#FF263447"
+                        android:textSize="22sp" />
+
+                    <TextView
+                        android:id="@+id/widget_range_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="3dp"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/widget_range_unit"
+                        android:textColor="#FF7C8AA0"
+                        android:textSize="11sp" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/widget_status_chip"
@@ -71,47 +110,25 @@
                     android:textSize="9.5sp" />
             </LinearLayout>
 
+            <!-- 分类能源剩余量 / 充电信息胶囊：位于综合续航下方 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/widget_range_value"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="@string/widget_value_placeholder"
-                    android:textColor="#FF263447"
-                    android:textSize="22sp" />
-
-                <TextView
-                    android:id="@+id/widget_range_unit"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="3dp"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="@string/widget_range_unit"
-                    android:textColor="#FF7C8AA0"
-                    android:textSize="11sp" />
 
                 <LinearLayout
                     android:id="@+id/widget_charge_group"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
                     android:background="@drawable/widget_charge_pill"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="5dp"
-                    android:paddingTop="3dp"
+                    android:paddingTop="2dp"
                     android:paddingEnd="6dp"
-                    android:paddingBottom="3dp"
+                    android:paddingBottom="2dp"
                     android:visibility="gone">
 
                     <ImageView
@@ -138,14 +155,13 @@
                     android:id="@+id/widget_fuel_group"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
                     android:background="@drawable/widget_energy_pill"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="5dp"
-                    android:paddingTop="3dp"
+                    android:paddingTop="2dp"
                     android:paddingEnd="5dp"
-                    android:paddingBottom="3dp">
+                    android:paddingBottom="2dp">
 
                     <ImageView
                         android:layout_width="10dp"
@@ -175,9 +191,9 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="5dp"
-                    android:paddingTop="3dp"
+                    android:paddingTop="2dp"
                     android:paddingEnd="5dp"
-                    android:paddingBottom="3dp">
+                    android:paddingBottom="2dp">
 
                     <ImageView
                         android:layout_width="10dp"
@@ -202,9 +218,9 @@
 
         <ImageView
             android:id="@+id/widget_car_image"
-            android:layout_width="104dp"
-            android:layout_height="56dp"
-            android:layout_marginStart="8dp"
+            android:layout_width="144dp"
+            android:layout_height="94dp"
+            android:layout_marginStart="6dp"
             android:contentDescription="@string/widget_car_image_desc"
             android:scaleType="fitCenter"
             android:src="@drawable/widget_car_suv" />
@@ -214,13 +230,15 @@
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:layout_weight="1" />
 
-    <!-- 第二行：车控按钮扁平浅色块（点击后需指纹验证） -->
+    <!-- 第二行：车控按钮扁平浅色块（点击后需指纹验证），上下各留 2dp 间距 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="2dp"
         android:baselineAligned="false"
         android:orientation="horizontal">
 

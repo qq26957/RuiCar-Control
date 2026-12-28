@@ -167,7 +167,6 @@ public class CarWidgetProvider extends AppWidgetProvider {
         bindRange(context, views, data);
         bindCarImage(context, views, data);
         bindEnergy(context, views, data);
-        views.setTextViewText(R.id.widget_updated_at, buildUpdatedText(context, data));
 
         boolean showCharge = bindChargeCapsule(context, views, data);
         if (showCharge) {
@@ -176,11 +175,10 @@ public class CarWidgetProvider extends AppWidgetProvider {
             views.setViewVisibility(R.id.widget_battery_group, View.GONE);
         }
 
-        // 迷你版无按钮：车图 / 车名 / 更新时间点击直接打开 App
+        // 迷你版无按钮、不展示更新时间：车图 / 车名点击直接打开 App
         PendingIntent openApp = openAppPendingIntent(context);
         views.setOnClickPendingIntent(R.id.widget_car_image, openApp);
         views.setOnClickPendingIntent(R.id.widget_car_name, openApp);
-        views.setOnClickPendingIntent(R.id.widget_updated_at, openApp);
         return views;
     }
 

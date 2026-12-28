@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 桌面小组件（迷你 2x2）：仅展示车名 / 状态 / 综合续航 / 车模型 / 油电剩余量，无车控按钮。
-     竖向不居中排布：三行分别靠上 / 居中 / 靠下，多余高度由两段弹性占位（header↔middle、middle↔bottom）均分，
-     避免内容堆在中间、上下露出大片白边；占位用 FrameLayout（RemoteViews 仅允许 @RemoteView 控件） -->
+<!-- 桌面小组件（迷你 2x2）：仅展示车名 / 能源剩余量 / 车模型 / 综合续航 / 状态胶囊，无车控按钮。
+     布局：顶部车名；中部左侧竖排油量/电量胶囊、右侧车模型；底部左侧综合续航、右侧状态胶囊
+     （充电中在底部行上方展示充电信息胶囊，替代油电胶囊）。
+     弹性占位用 FrameLayout（RemoteViews 仅允许 @RemoteView 控件） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -13,7 +14,7 @@
     android:paddingEnd="14dp"
     android:paddingBottom="12dp">
 
-    <!-- 顶部：车名 + 状态胶囊 -->
+    <!-- 顶部：车名 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -22,9 +23,8 @@
 
         <TextView
             android:id="@+id/widget_car_name"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:includeFontPadding="false"
@@ -33,33 +33,15 @@
             android:text="@string/widget_name_empty"
             android:textColor="#FF2C3A4F"
             android:textSize="13.5sp" />
-
-        <TextView
-            android:id="@+id/widget_status_chip"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="5dp"
-            android:background="@drawable/widget_chip_bg"
-            android:fontFamily="sans-serif-medium"
-            android:includeFontPadding="false"
-            android:letterSpacing="0.02"
-            android:maxLines="1"
-            android:paddingStart="6dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="2dp"
-            android:text="@string/widget_status_locked"
-            android:textColor="#FF748296"
-            android:textSize="9sp" />
     </LinearLayout>
 
-    <!-- 弹性占位：车名行与续航行之间 -->
+    <!-- 弹性占位：车名行与中部行之间 -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <!-- 中部：综合续航 + 小尺寸车模型 -->
+    <!-- 中部：左侧竖排能源剩余量 + 右侧车模型 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -71,78 +53,99 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/widget_range_value"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/widget_value_placeholder"
-                android:textColor="#FF263447"
-                android:textSize="27sp" />
-
-            <TextView
-                android:id="@+id/widget_range_unit"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="2dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/widget_range_unit"
-                android:textColor="#FF7C8AA0"
-                android:textSize="10.5sp" />
-        </LinearLayout>
-
-        <!-- 车模 + 数据更新时间：两行竖向排列，整列在续航行内垂直居中，
-             车模相对原先单行居中会上移半行文字高度，更新时间紧贴车模下方 -->
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:gravity="center_horizontal"
             android:orientation="vertical">
 
-            <ImageView
-                android:id="@+id/widget_car_image"
-                android:layout_width="62dp"
-                android:layout_height="36dp"
-                android:contentDescription="@string/widget_car_image_desc"
-                android:scaleType="fitCenter"
-                android:src="@drawable/widget_car_suv" />
-
-            <TextView
-                android:id="@+id/widget_updated_at"
+            <LinearLayout
+                android:id="@+id/widget_fuel_group"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="1dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/widget_updated_placeholder"
-                android:textColor="#FF98A4B4"
-                android:textSize="9.5sp" />
+                android:background="@drawable/widget_energy_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="5dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="3dp">
+
+                <ImageView
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_widget_fuel" />
+
+                <TextView
+                    android:id="@+id/widget_fuel_percent"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="@string/widget_value_placeholder"
+                    android:textColor="#FF4A586C"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/widget_battery_group"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/widget_energy_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="5dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="3dp">
+
+                <ImageView
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_widget_bolt" />
+
+                <TextView
+                    android:id="@+id/widget_battery_percent"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="@string/widget_value_placeholder"
+                    android:textColor="#FF4A586C"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
         </LinearLayout>
+
+        <ImageView
+            android:id="@+id/widget_car_image"
+            android:layout_width="76dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="6dp"
+            android:contentDescription="@string/widget_car_image_desc"
+            android:scaleType="fitCenter"
+            android:src="@drawable/widget_car_suv" />
     </LinearLayout>
 
-    <!-- 弹性占位：续航行与能源胶囊行之间 -->
+    <!-- 弹性占位：中部行与底部综合续航之间 -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <!-- 底部：油量 / 电量小胶囊（仅图标 + 百分比） -->
+    <!-- 底部：综合续航（充电中在续航上方展示充电信息胶囊） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <LinearLayout
             android:id="@+id/widget_charge_group"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
             android:background="@drawable/widget_charge_pill"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -173,66 +176,63 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/widget_fuel_group"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/widget_energy_pill"
+            android:baselineAligned="false"
             android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="5dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="3dp">
+            android:orientation="horizontal">
 
-            <ImageView
-                android:layout_width="10dp"
-                android:layout_height="10dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_widget_fuel" />
-
-            <TextView
-                android:id="@+id/widget_fuel_percent"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="2dp"
-                android:fontFamily="sans-serif-medium"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/widget_value_placeholder"
-                android:textColor="#FF4A586C"
-                android:textSize="10.5sp" />
-        </LinearLayout>
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-        <LinearLayout
-            android:id="@+id/widget_battery_group"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="5dp"
-            android:background="@drawable/widget_energy_pill"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="5dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="3dp">
+                <TextView
+                    android:id="@+id/widget_range_value"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="@string/widget_value_placeholder"
+                    android:textColor="#FF263447"
+                    android:textSize="27sp" />
 
-            <ImageView
-                android:layout_width="10dp"
-                android:layout_height="10dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_widget_bolt" />
+                <TextView
+                    android:id="@+id/widget_range_unit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="@string/widget_range_unit"
+                    android:textColor="#FF7C8AA0"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
 
             <TextView
-                android:id="@+id/widget_battery_percent"
+                android:id="@+id/widget_status_chip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="2dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/widget_chip_bg"
                 android:fontFamily="sans-serif-medium"
                 android:includeFontPadding="false"
+                android:letterSpacing="0.02"
                 android:maxLines="1"
-                android:text="@string/widget_value_placeholder"
-                android:textColor="#FF4A586C"
-                android:textSize="10.5sp" />
+                android:paddingStart="6dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="2dp"
+                android:text="@string/widget_status_locked"
+                android:textColor="#FF748296"
+                android:textSize="9sp" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>
