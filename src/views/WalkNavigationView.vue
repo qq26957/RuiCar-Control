@@ -42,31 +42,47 @@
       </button>
     </header>
 
-    <!-- 底部区域：导航文字信息与状态栏集中在页面最下方 -->
+    <!-- 底部区域：导航文字信息与结束栏融合为一个卡片 -->
     <div class="walk-bottom">
-      <!-- 导航指令卡片 -->
       <section class="guidance-card" :class="{ arrived: walkingArrived }">
-        <template v-if="walkingPlanning">
-          <div class="guidance-planning">
-            <span class="amap-spinner sm" />
-            正在规划步行路线…
+        <!-- 第一排：导航信息在左，结束导航按钮在右 -->
+        <div class="guidance-head">
+          <div class="guidance-head-main">
+            <template v-if="walkingPlanning">
+              <div class="guidance-planning">
+                <span class="amap-spinner sm" />
+                正在规划步行路线…
+              </div>
+            </template>
+            <template v-else-if="walkingError">
+              <div class="guidance-error">
+                <span>{{ walkingError }}</span>
+                <button
+                  type="button"
+                  class="round-btn pressable"
+                  :disabled="walkingPlanning"
+                  @click="retryNavigation"
+                >
+                  重试
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <div class="guidance-instruction">{{ walkInstruction }}</div>
+            </template>
           </div>
-        </template>
-        <template v-else-if="walkingError">
-          <div class="guidance-error">
-            <span>{{ walkingError }}</span>
-            <button
-              type="button"
-              class="round-btn pressable"
-              :disabled="walkingPlanning"
-              @click="retryNavigation"
-            >
-              重试
-            </button>
-          </div>
-        </template>
-        <template v-else>
-          <div class="guidance-instruction">{{ walkInstruction }}</div>
+          <button
+            type="button"
+            class="end-btn pressable"
+            :class="{ arrived: walkingArrived }"
+            @click="exitNavigation"
+          >
+            <AppIcon :name="walkingArrived ? 'check' : 'x'" :size="17" />
+            <span>{{ walkingArrived ? '完成导航' : '结束导航' }}</span>
+          </button>
+        </div>
+
+        <template v-if="!walkingPlanning && !walkingError">
           <div class="guidance-stats">
             <span>剩余 <strong>{{ formatRouteDistance(walkRemainingM) }}</strong></span>
             <span>约 <strong>{{ formatDuration(walkRemainingSec) }}</strong></span>
@@ -77,26 +93,17 @@
             <span :style="{ width: `${walkProgress}%` }" />
           </div>
         </template>
-      </section>
 
-      <!-- 底部状态与结束按钮 -->
-      <footer class="walk-footer">
-        <div class="footer-meta">
-          <span v-if="phonePos">定位精度 {{ accuracyText || '--' }}</span>
-          <span v-else>正在获取手机定位…</span>
-          <span v-if="phonePermission === 'coarse'" class="coarse">仅大致位置</span>
-          <span>每分钟自动重新规划路线</span>
+        <!-- 状态信息（卡片底部） -->
+        <div class="guidance-footer">
+          <div class="footer-meta">
+            <span v-if="phonePos">定位精度 {{ accuracyText || '--' }}</span>
+            <span v-else>正在获取手机定位…</span>
+            <span v-if="phonePermission === 'coarse'" class="coarse">仅大致位置</span>
+            <span>每分钟自动重新规划路线</span>
+          </div>
         </div>
-        <button
-          type="button"
-          class="end-btn pressable"
-          :class="{ arrived: walkingArrived }"
-          @click="exitNavigation"
-        >
-          <AppIcon :name="walkingArrived ? 'check' : 'x'" :size="17" />
-          <span>{{ walkingArrived ? '完成导航' : '结束导航' }}</span>
-        </button>
-      </footer>
+      </section>
     </div>
   </div>
 </template>
@@ -278,6 +285,9 @@ let vehicleMarker: any = null
 let phoneMarker: any = null
 let phoneMarkerArrowEl: HTMLElement | null = null
 let walkPolyline: any = null
+// 初始地 → 目的地的绿色虚线（与步行航线分开管理，重规划时不受影响）
+let directPolyline: any = null
+let walkStartPoint: RoutePoint | null = null
 let mapToken = 0
 // 地图初始化中的共享 Promise：重复调用 initMap 复用同一次加载，避免规划早于地图就绪
 let mapInitPromise: Promise<void> | null = null
@@ -402,6 +412,7 @@ function focusPhoneOnMap() {
 function destroyMap() {
   mapToken++
   walkPolyline = null
+  directPolyline = null
   vehicleMarker = null
   phoneMarker = null
   phoneMarkerArrowEl = null
@@ -458,6 +469,7 @@ function initMap(): Promise<void> {
 
       syncVehicleMarker()
       syncPhoneMarker()
+      if (walkStartPoint) drawDirectLine()
 
       // 等地图图块加载完成（complete 事件）后再返回，保证后续路线规划不会早于地图就绪
       await new Promise<void>((resolve) => {
@@ -576,6 +588,41 @@ function clearWalkPolyline() {
   walkPolyline = null
 }
 
+function clearDirectLine() {
+  if (directPolyline && mapInstance) {
+    try {
+      mapInstance.remove(directPolyline)
+    } catch {
+      /* ignore */
+    }
+  }
+  directPolyline = null
+}
+
+function drawDirectLine() {
+  clearDirectLine()
+  const dest = location.value
+  const start = walkStartPoint
+  if (!mapInstance || !amapNs || !start || !dest) return
+  try {
+    directPolyline = new amapNs.Polyline({
+      path: [
+        [start.lng, start.lat],
+        [dest.lng, dest.lat],
+      ],
+      strokeColor: '#22c55e',
+      strokeWeight: 2,
+      strokeOpacity: 0.9,
+      strokeStyle: 'dashed',
+      strokeDasharray: [8, 8],
+      zIndex: 80,
+    })
+    mapInstance.add(directPolyline)
+  } catch {
+    directPolyline = null
+  }
+}
+
 function drawWalkPolyline() {
   // 新航线上图前先移除旧航线，避免地图上残留两条路线
   clearWalkPolyline()
@@ -584,7 +631,7 @@ function drawWalkPolyline() {
     walkPolyline = new amapNs.Polyline({
       path: walkRoutePoints.map((p) => [p.lng, p.lat]),
       strokeColor: '#3b82f6',
-      strokeWeight: 6,
+      strokeWeight: 8,
       strokeOpacity: 0.92,
       isOutline: true,
       outlineColor: '#ffffff',
@@ -850,6 +897,11 @@ async function startWalkingNavigation() {
     applyWalkingRoute(route, { fit: true })
     walkingActive.value = true
     walkingArrived.value = false
+    // 记录导航初始地（首次开始时所在位置），用于绘制到目的地的绿色虚线
+    if (!walkStartPoint && phonePos.value) {
+      walkStartPoint = { lat: phonePos.value.lat, lng: phonePos.value.lng }
+    }
+    drawDirectLine()
     walkLastRerouteAt = Date.now()
     startReplanTimer()
     startStaleCheck()
@@ -894,7 +946,9 @@ function cleanupAll() {
     window.cancelAnimationFrame(headingFrame)
     headingFrame = 0
   }
+  clearDirectLine()
   clearWalkPolyline()
+  walkStartPoint = null
   destroyMap()
 }
 
@@ -925,6 +979,7 @@ watch(walkingActive, (active) => {
 watch(locationKey, (next, prev) => {
   if (!next) return
   syncVehicleMarker()
+  if (walkStartPoint) drawDirectLine()
   if (prev && prev !== next) {
     if (walkingActive.value) {
       void replanWalking('periodic')
@@ -938,6 +993,7 @@ watch(
   () => `${amapConfig.value.key}|${amapConfig.value.securityCode}`,
   () => {
     const hadMap = Boolean(mapInstance)
+    clearDirectLine()
     clearWalkPolyline()
     destroyMap()
     mapError.value = ''
@@ -1223,16 +1279,14 @@ html[data-theme='light'] .walk-topbar {
   color: var(--text-2);
 }
 
-/* ---- 底部区域：导航信息与结束栏 ---- */
+/* ---- 底部区域：导航信息与结束栏融合 ---- */
 .walk-bottom {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  padding-bottom: calc(12px + var(--safe-bottom));
   pointer-events: none;
 }
 
@@ -1261,6 +1315,18 @@ html[data-theme='light'] .walk-topbar {
     var(--bg-card);
 }
 
+/* 卡片第一排：信息在左、结束按钮在右 */
+.guidance-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.guidance-head-main {
+  flex: 1;
+  min-width: 0;
+}
+
 .guidance-planning {
   display: flex;
   align-items: center;
@@ -1272,8 +1338,8 @@ html[data-theme='light'] .walk-topbar {
 .guidance-error {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--red);
@@ -1346,17 +1412,14 @@ html[data-theme='light'] .walk-topbar {
   background: var(--green);
 }
 
-/* ---- 底部栏 ---- */
-.walk-footer {
+/* ---- 卡片底部：状态信息与结束按钮 ---- */
+.guidance-footer {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 14px calc(14px + var(--safe-bottom));
-  background: linear-gradient(0deg, rgba(5, 10, 20, 0.82), rgba(5, 10, 20, 0.05));
-}
-
-html[data-theme='light'] .walk-footer {
-  background: linear-gradient(0deg, rgba(238, 241, 246, 0.94), rgba(238, 241, 246, 0.05));
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .footer-meta {
@@ -1379,14 +1442,16 @@ html[data-theme='light'] .walk-footer {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 10px 18px;
+  gap: 5px;
+  padding: 8px 14px;
+  margin-top: 1px;
   border-radius: 999px;
   border: 1px solid rgba(var(--red-rgb), 0.45);
   background: rgba(var(--red-rgb), 0.16);
   color: var(--red-ink);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
 }
