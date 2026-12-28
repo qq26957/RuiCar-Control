@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 充电信息胶囊背景（充电中：功率 + 预计剩余时间，绿色） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FFEAF8F2" />
+    <corners android:radius="10dp" />
+</shape>

@@ -1,0 +1,52 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">小瑞车控</string>
+    <string name="title_activity_main">小瑞车控</string>
+    <string name="app_name_en" translatable="false">RuiCar Control</string>
+    <string name="package_name">com.chery.carcontrol</string>
+    <string name="custom_url_scheme">com.chery.carcontrol</string>
+
+    <!-- 桌面小组件 -->
+    <string name="widget_label">小瑞车控</string>
+    <string name="widget_description">车辆模型、能源剩余量与常用车控按钮</string>
+    <string name="widget_compact_label">小瑞车控 · 紧凑</string>
+    <string name="widget_compact_description">紧凑两行布局：续航、能源剩余量与常用车控按钮</string>
+    <string name="widget_mini_label">小瑞车控 · 迷你</string>
+    <string name="widget_mini_description">2×2 迷你卡片：仅展示车辆状态、综合续航与油电剩余量，无车控按钮</string>
+    <string name="widget_charge_power_format">%1$.1f kW</string>
+    <string name="widget_charge_remain_format">约%1$s</string>
+    <string name="widget_charge_remain_soon">即将充满</string>
+    <string name="widget_charge_summary_format">%1$s · %2$s</string>
+    <string name="widget_duration_hour_min">%1$d小时%2$d分</string>
+    <string name="widget_duration_hour">%1$d小时</string>
+    <string name="widget_duration_min">%1$d分钟</string>
+    <string name="widget_car_image_desc">车辆模型</string>
+    <string name="widget_settings_desc">打开应用</string>
+    <string name="widget_name_empty">我的车辆</string>
+    <string name="widget_updated_placeholder">未同步</string>
+    <string name="widget_updated_format">%1$s 更新</string>
+    <string name="widget_status_locked">已锁车</string>
+    <string name="widget_status_unlocked">已解锁</string>
+    <string name="widget_status_charging">充电中</string>
+    <string name="widget_value_placeholder">--</string>
+    <string name="widget_range_caption">综合续航</string>
+    <string name="widget_range_unit">km</string>
+    <string name="widget_fuel_label">油量</string>
+    <string name="widget_battery_label">电量</string>
+    <string name="widget_percent_format">%1$d%%</string>
+    <string name="widget_btn_unlock">解锁</string>
+    <string name="widget_btn_lock">上锁</string>
+    <string name="widget_btn_climate">空调</string>
+    <string name="widget_btn_windows">车窗</string>
+    <string name="widget_btn_trunk">后备箱</string>
+    <string name="widget_verify_title">指纹验证</string>
+    <string name="widget_verify_subtitle_lock">请验证指纹后执行车锁操作</string>
+    <string name="widget_verify_subtitle_climate">请验证指纹后执行空调操作</string>
+    <string name="widget_verify_subtitle_windows">请验证指纹后执行车窗操作</string>
+    <string name="widget_verify_subtitle_trunk">请验证指纹后执行后备箱操作</string>
+    <string name="widget_verify_cancel">取消</string>
+    <string name="widget_verify_cancelled">已取消，未执行指令</string>
+    <string name="widget_verify_failed">指纹验证失败，未执行指令</string>
+    <string name="widget_verify_not_enrolled">未录入指纹，请先在系统设置中录入</string>
+    <string name="widget_verify_unavailable">当前设备无法进行指纹验证</string>
+</resources>

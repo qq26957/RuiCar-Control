@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 车控按钮背景（功能开启 / 激活态：淡蓝毛玻璃 —— 半透明蓝雾面底 + 纯白高光描边 + 顶部受光带 + 极柔蓝投影 + 点击水波纹） -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#2E2F6FE4">
+    <item>
+        <layer-list>
+            <!-- 底部极柔蓝投影 -->
+            <item android:top="1dp">
+                <shape android:shape="rectangle">
+                    <solid android:color="#222F6FE4" />
+                    <corners android:radius="14dp" />
+                </shape>
+            </item>
+            <!-- 毛玻璃主体：半透明浅蓝雾面，配纯白高光描边 -->
+            <item android:bottom="1dp">
+                <shape android:shape="rectangle">
+                    <gradient
+                        android:angle="270"
+                        android:endColor="#C4C9DFFF"
+                        android:startColor="#E6E8F1FF"
+                        android:type="linear" />
+                    <stroke
+                        android:width="1dp"
+                        android:color="#FFFFFFFF" />
+                    <corners android:radius="14dp" />
+                </shape>
+            </item>
+            <!-- 顶部受光带 -->
+            <item
+                android:bottom="15dp"
+                android:left="1dp"
+                android:right="1dp"
+                android:top="1dp">
+                <shape android:shape="rectangle">
+                    <gradient
+                        android:angle="270"
+                        android:endColor="#00FFFFFF"
+                        android:startColor="#CCFFFFFF"
+                        android:type="linear" />
+                    <corners android:radius="13dp" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</ripple>
