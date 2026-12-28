@@ -146,7 +146,7 @@ cd android
 .\gradlew.bat assembleDebug
 ```
 
-产物位于 `android/app/build/outputs/apk/debug/RuiCar-Control-debug.apk`，同时会在项目根目录生成 `RuiCar-Control-debug.apk`。
+Gradle 默认产物位于 `android/app/build/outputs/apk/debug/app-debug.apk`，使用 `npm run cap:apk` 时会在项目根目录生成按项目名命名的 `RuiCar-Control-debug.apk`。
 
 也可以使用封装脚本（需提前配置好 `JAVA_HOME`、`ANDROID_HOME`）：
 
