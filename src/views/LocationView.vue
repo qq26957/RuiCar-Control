@@ -246,7 +246,12 @@
 
             <template v-else>
               <div class="station-summary">
-                <span>车辆周边 {{ stations.length }} 个{{ nearbyKindLabel }}</span>
+                <span class="station-summary-left">
+                  <span>车辆周边 {{ stations.length }} 个{{ nearbyKindLabel }}</span>
+                  <span v-if="nearbyKind === 'fuel' && regionOilText" class="summary-oil">
+                    {{ regionOilText }}
+                  </span>
+                </span>
                 <span>按距离排序</span>
               </div>
               <div class="station-list" role="list">
@@ -267,7 +272,11 @@
                     <span class="station-addr">{{ station.address || station.typeName }}</span>
                   </span>
                   <span class="station-side">
-                    <span v-if="station.priceText" class="station-price" :class="station.kind">
+                    <span
+                      v-if="station.priceText && station.priceText !== regionOilText"
+                      class="station-price"
+                      :class="station.kind"
+                    >
                       {{ station.priceText }}
                     </span>
                     <span class="station-dist-row">
@@ -307,7 +316,12 @@
                   </div>
                   <div v-if="selectedStation.priceText" class="station-detail-row">
                     <span class="sd-label">{{ selectedStation.kind === 'fuel' ? '油价' : '电价' }}</span>
-                    <span class="sd-value accent">{{ selectedStation.priceText }}</span>
+                    <span class="sd-value accent">
+                      {{ selectedStation.priceText }}
+                      <template v-if="selectedStation.kind === 'fuel' && selectedOil95Text">
+                        · 95# {{ selectedOil95Text }}
+                      </template>
+                    </span>
                   </div>
                   <div class="station-detail-row">
                     <span class="sd-label">地址</span>
@@ -446,7 +460,7 @@
 
       <p class="foot-note">
         <AppIcon name="shield" :size="13" />
-        位置数据来自车辆 T-Box 最后一次上报；地图、周边站点与路线由高德地图提供，站点油价/电价来自高德 POI 仅供参考；「导航前往」会调起手机上的高德 / 系统地图；「步行导航」会进入独立步行导航页，按手机当前位置到车辆位置规划路线并实时导航。
+        位置数据来自车辆 T-Box 最后一次上报；地图、周边站点与路线由高德地图提供，站点油价优先取高德 POI，缺失时展示车辆所在省份 92# 汽油零售参考价（第三方公开数据，仅供参考）；「导航前往」会调起手机上的高德 / 系统地图；「步行导航」会进入独立步行导航页，按手机当前位置到车辆位置规划路线并实时导航。
       </p>
     </template>
   </div>
@@ -465,6 +479,7 @@ import {
   loadAmap,
   normalizeAmapConfig,
   planDrivingRoute,
+  reverseGeocodeRegion,
   searchNearbyStations,
   type DrivingHandle,
   type FuelKind,
@@ -483,6 +498,12 @@ import {
   type LocationPermissionLevel,
   type PhonePosition,
 } from '@/services/native'
+import {
+  formatRegionOilPrice,
+  getRegionOilPrice,
+  parseRegionFromAddress,
+  type RegionOilPrice,
+} from '@/services/oil-price'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 import { useVehicleStore } from '@/stores/vehicle'
@@ -743,8 +764,19 @@ const stations = ref<NearbyStation[]>([])
 const stationsLoading = ref(false)
 const stationsLoaded = ref(false)
 const stationsError = ref('')
+// 当地汽油参考价（列表上方统计行右侧展示，同时用于补齐缺价加油站与详情中的 95# 价格）
+const regionOilText = ref('')
+const regionOilPrice = ref<RegionOilPrice | null>(null)
 const selectedStation = ref<NearbyStation | null>(null)
 const stationDetailEl = ref<HTMLDivElement | null>(null)
+// 加油站详情：展示当地 95# 汽油参考价
+const selectedOil95Text = computed(() => {
+  const station = selectedStation.value
+  if (!station || station.kind !== 'fuel') return ''
+  const p95 = regionOilPrice.value?.p95
+  if (p95 == null || !Number.isFinite(p95)) return ''
+  return `${p95.toFixed(2)} 元/升`
+})
 const routeLoading = ref(false)
 const routeError = ref('')
 const routeSummary = ref<RouteSummary | null>(null)
@@ -829,6 +861,8 @@ async function searchStations(kind: FuelKind) {
   stations.value = []
   stationsLoaded.value = false
   stationsError.value = ''
+  regionOilText.value = ''
+  regionOilPrice.value = null
   stationsLoading.value = true
 
   try {
@@ -844,6 +878,8 @@ async function searchStations(kind: FuelKind) {
     stations.value = list
     stationsLoaded.value = true
     renderStationMarkers()
+    // 高德 POI 不提供油价：附近加油站缺价时，用车辆所在省份的当地油价补齐
+    if (kind === 'fuel') void fillCityOilPrice(token)
   } catch (err) {
     if (token !== stationsToken) return
     stationsError.value = err instanceof Error ? err.message : '附近站点查询失败，请稍后重试'
@@ -854,6 +890,33 @@ async function searchStations(kind: FuelKind) {
 
 function retrySearch() {
   if (nearbyKind.value) searchStations(nearbyKind.value)
+}
+
+/**
+ * 高德 POI 本身不含油价：列表里没有价格的加油站用车辆所在省份的当日零售价补齐。
+ * 省份优先从车辆地址解析，解析失败再调高德逆地理；仍拿不到则保持无价格。
+ */
+async function fillCityOilPrice(token: number) {
+  const loc = location.value
+  if (!loc) return
+
+  let province = parseRegionFromAddress(loc.address).province
+  if (!province && amapNs) {
+    const region = await reverseGeocodeRegion(amapNs, loc.lat, loc.lng)
+    if (token !== stationsToken) return
+    province = region?.province || ''
+  }
+  if (!province) return
+
+  const oilPrice = await getRegionOilPrice(province)
+  if (token !== stationsToken) return
+  const priceText = oilPrice ? formatRegionOilPrice(oilPrice) : null
+  if (!priceText) return
+  regionOilText.value = priceText
+  regionOilPrice.value = oilPrice
+  for (const station of stations.value) {
+    if (station.kind === 'fuel' && !station.priceText) station.priceText = priceText
+  }
 }
 
 function selectStation(station: NearbyStation) {
@@ -1793,6 +1856,23 @@ onMounted(async () => {
   margin: 14px 2px 8px;
   font-size: 11.5px;
   color: var(--text-3);
+}
+
+.station-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.summary-oil {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .station-list {

@@ -100,7 +100,7 @@
             <span v-if="phonePos">定位精度 {{ accuracyText || '--' }}</span>
             <span v-else>正在获取手机定位…</span>
             <span v-if="phonePermission === 'coarse'" class="coarse">仅大致位置</span>
-            <span>每分钟自动重新规划路线</span>
+            <span>如果定位长时间未变动时，请使用「导航前往」</span>
           </div>
         </div>
       </section>
@@ -1270,6 +1270,7 @@ html[data-theme='light'] .walk-topbar {
   font-weight: 700;
   color: var(--text);
 }
+
 
 .top-title span {
   overflow: hidden;

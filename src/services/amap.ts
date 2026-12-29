@@ -89,7 +89,12 @@ export function normalizeAmapConfig(
 
 /* ------------------------------ 脚本加载 ------------------------------ */
 
-const PLUGIN_LIST = ["AMap.PlaceSearch", "AMap.Driving", "AMap.Walking"];
+const PLUGIN_LIST = [
+  "AMap.PlaceSearch",
+  "AMap.Driving",
+  "AMap.Walking",
+  "AMap.Geocoder",
+];
 const SCRIPT_ATTR = "data-amap-loader";
 
 let loadedScriptKey = "";
@@ -191,6 +196,53 @@ export function ensureAmapPlugins(amap: any, names: string[]): Promise<void> {
   });
 }
 
+/* ------------------------------ 逆地理编码 ------------------------------ */
+
+/**
+ * 坐标 → 所在省/市（AMap.Geocoder）。
+ * 用于高德 POI 拿不到油价时，按车辆所在省份查询当地油价。
+ */
+export async function reverseGeocodeRegion(
+  amap: any,
+  lat: number,
+  lng: number,
+): Promise<{ province: string; city: string } | null> {
+  await ensureAmapPlugins(amap, ["AMap.Geocoder"]);
+  if (typeof amap?.Geocoder !== "function") return null;
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: { province: string; city: string } | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(value);
+    };
+    // 插件异常时可能不回调，兜底超时
+    const timer = window.setTimeout(() => finish(null), 3000);
+    try {
+      const geocoder = new amap.Geocoder({ radius: 500 });
+      geocoder.getAddress([lng, lat], (status: string, result: any) => {
+        if (status !== "complete") {
+          finish(null);
+          return;
+        }
+        const comp = result?.regeocode?.addressComponent ?? {};
+        const province =
+          typeof comp.province === "string" ? comp.province.trim() : "";
+        // 直辖市没有 city 字段（可能为空数组）
+        const city = typeof comp.city === "string" ? comp.city.trim() : "";
+        if (!province && !city) {
+          finish(null);
+          return;
+        }
+        finish({ province, city });
+      });
+    } catch {
+      finish(null);
+    }
+  });
+}
+
 /* ------------------------------ 附近站点 ------------------------------ */
 
 function cleanText(value: unknown): string {
@@ -218,10 +270,12 @@ function formatPriceNumber(n: number, kind: FuelKind): string | null {
 function extractStationPrice(poi: any, kind: FuelKind): string | null {
   if (!poi || typeof poi !== "object") return null;
   const unit = kind === "fuel" ? "元/升" : "元/度";
+  // 仅接受字段名明确表示油/电单价的数值：
+  // 高德 biz_ext.cost 是人均价（常见值为 7 左右），并非油价，误用会导致所有加油站都显示成同一个 7 元/升
   const keyRe =
     kind === "fuel"
-      ? /(price|cost|oil|fuel|gas)/i
-      : /(price|cost|fee|charge|ele|kwh|electric)/i;
+      ? /^(?:price|oil_?price|fuel_?price|gas_?price)$/i
+      : /^(?:price|charge_?price|electric_?price|kwh_?price|ele_?price)$/i;
   const unitRe =
     kind === "fuel"
       ? /(\d+(?:\.\d+)?(?:\s*[-~至]\s*\d+(?:\.\d+)?)?)\s*元\s*\/?\s*(?:升|L)/i

@@ -16,7 +16,9 @@ const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
 const prevVersion = String(pkg.version || "1.0.0");
 const match = prevVersion.match(/^(\d+)\.(\d+)\.(\d+)/);
 if (!match) {
-  console.error(`[bump-version] package.json version 格式无法解析: ${prevVersion}`);
+  console.error(
+    `[bump-version] package.json version 格式无法解析: ${prevVersion}`,
+  );
   process.exit(1);
 }
 const nextVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
