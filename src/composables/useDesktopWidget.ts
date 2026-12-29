@@ -35,6 +35,15 @@ export function useDesktopWidget() {
 
   // ── 小组件数据同步 ──
   let syncTimer: ReturnType<typeof setTimeout> | null = null;
+  // 上次成功同步的数据签名：剔除 updatedAt 后内容未变时跳过原生刷新，
+  // 避免每次 30 秒轮询都触发图片解码 / IPC / 桌面重绘导致的耗电
+  let lastSyncedSignature = "";
+
+  function buildWidgetSignature(payload: WidgetPayload): string {
+    const rest: Record<string, unknown> = { ...payload };
+    delete rest.updatedAt;
+    return JSON.stringify(rest);
+  }
 
   function buildWidgetPayload(): WidgetPayload {
     const current = session.currentVehicle;
@@ -102,13 +111,17 @@ export function useDesktopWidget() {
     };
   }
 
-  async function syncWidget(): Promise<void> {
+  async function syncWidget(force = false): Promise<void> {
     if (syncTimer) {
       clearTimeout(syncTimer);
       syncTimer = null;
     }
+    const payload = buildWidgetPayload();
+    const signature = buildWidgetSignature(payload);
+    if (!force && signature === lastSyncedSignature) return;
     try {
-      await updateDesktopWidget(buildWidgetPayload());
+      await updateDesktopWidget(payload);
+      lastSyncedSignature = signature;
     } catch {
       /* 同步失败不影响前台功能 */
     }
@@ -239,7 +252,8 @@ export function useDesktopWidget() {
 
       const result = await vehicle.execute(buildCommand(action, status));
       if (!result.ok) return;
-      await syncWidget();
+      // 车控动作执行后强制刷新一次小组件，确保按钮状态与最新车辆状态一致
+      await syncWidget(true);
     } finally {
       executing = false;
     }

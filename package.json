@@ -1,7 +1,7 @@
 {
   "name": "chery-car-control",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "小瑞车控（RuiCar Control）— Vue3 + Capacitor 内嵌安卓车控 App",
   "type": "module",
   "scripts": {

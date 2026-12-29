@@ -1008,6 +1008,18 @@ watch(
 function handleVisibilityChange() {
   if (document.visibilityState === 'visible') {
     refreshPhonePosition({ silent: true }).catch(() => undefined)
+    startHeadingWatch().catch(() => undefined)
+    if (walkingActive.value && !walkingArrived.value) {
+      startReplanTimer()
+      startStaleCheck()
+    }
+  } else {
+    // 退到后台时释放原生定位与罗盘传感器监听，并暂停定时重规划 / 看门狗，避免后台持续耗电
+    stopPhonePositionWatch()
+    stopHeadingWatch?.()
+    stopHeadingWatch = null
+    stopReplanTimer()
+    stopStaleCheck()
   }
 }
 

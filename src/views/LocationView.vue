@@ -1153,6 +1153,9 @@ async function openSystemSettings() {
 function handleVisibilityChange() {
   if (document.visibilityState === 'visible') {
     refreshPhonePosition({ silent: true }).catch(() => undefined)
+  } else {
+    // 退到后台时释放原生定位监听，避免持续耗电（回到前台后 refreshPhonePosition 会重新启动监听）
+    stopPhonePositionWatch()
   }
 }
 

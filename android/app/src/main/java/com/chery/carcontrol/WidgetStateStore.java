@@ -28,6 +28,10 @@ final class WidgetStateStore {
     private static final int IMAGE_MAX_WIDTH = 360;
     private static final int IMAGE_MAX_HEIGHT = 240;
 
+    /** 自定义模型图片解码缓存：图片文件未变化时复用同一 Bitmap，避免每次刷新小组件都重复解码 */
+    private static Bitmap cachedCustomImage;
+    private static String cachedCustomImageTag = "";
+
     private WidgetStateStore() {
     }
 
@@ -64,15 +68,36 @@ final class WidgetStateStore {
     }
 
     /** 读取自定义模型图片；未设置或解码失败返回 null（由调用方回退内置车型模型） */
-    static Bitmap loadCustomImage(Context context) {
+    static synchronized Bitmap loadCustomImage(Context context) {
         if (context == null) return null;
         try {
             File file = imageFile(context);
-            if (!file.exists() || file.length() == 0) return null;
-            return BitmapFactory.decodeFile(file.getAbsolutePath());
+            if (!file.exists() || file.length() == 0) {
+                invalidateImageCache();
+                return null;
+            }
+            String tag = file.lastModified() + "|" + file.length();
+            if (cachedCustomImage != null && !cachedCustomImage.isRecycled()
+                    && tag.equals(cachedCustomImageTag)) {
+                return cachedCustomImage;
+            }
+            Bitmap decoded = BitmapFactory.decodeFile(file.getAbsolutePath());
+            if (decoded == null) {
+                invalidateImageCache();
+                return null;
+            }
+            cachedCustomImage = decoded;
+            cachedCustomImageTag = tag;
+            return decoded;
         } catch (Exception err) {
             return null;
         }
+    }
+
+    /** 清除解码缓存（图片写入 / 删除后调用，确保下次加载重新解码） */
+    private static synchronized void invalidateImageCache() {
+        cachedCustomImage = null;
+        cachedCustomImageTag = "";
     }
 
     /**
@@ -142,6 +167,7 @@ final class WidgetStateStore {
             if (scaled != decoded) scaled.recycle();
             decoded.recycle();
             prefs.edit().putString(KEY_IMAGE_SIG, signature).apply();
+            invalidateImageCache();
         } catch (Exception err) {
             // 图片解析或写入失败时保留原有配置，不打断小组件刷新
         }
@@ -160,5 +186,6 @@ final class WidgetStateStore {
             // 删除失败不影响后续逻辑
         }
         prefs(context).edit().remove(KEY_IMAGE_SIG).apply();
+        invalidateImageCache();
     }
 }
