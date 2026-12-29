@@ -41,7 +41,7 @@
               <span class="amap-error-text">{{ mapError }}</span>
               <div class="amap-error-actions">
                 <van-button size="mini" round type="primary" @click="initMap">重试</van-button>
-                <van-button size="mini" round plain @click="router.push('/settings')">
+                <van-button size="mini" round plain @click="goAmapSettings">
                   检查 Key
                 </van-button>
               </div>
@@ -94,7 +94,7 @@
                 <AppIcon v-else name="navigation" :size="17" />
               </button>
             </div>
-            <button type="button" class="map-config-tip pressable" @click="router.push('/settings')">
+            <button type="button" class="map-config-tip pressable" @click="goAmapSettings">
               <AppIcon name="pin" :size="14" />
               <span>配置高德地图 Key 后显示真实地图</span>
               <AppIcon name="chevronRight" :size="14" />
@@ -209,7 +209,7 @@
 
           <div v-else-if="!hasAmapKey" class="nearby-state column">
             <span>配置高德地图 Key 后，即可查询车辆附近的加油站与充电站并规划路线。</span>
-            <van-button size="small" round type="primary" @click="router.push('/settings')">
+            <van-button size="small" round type="primary" @click="goAmapSettings">
               去设置高德 Key
             </van-button>
           </div>
@@ -1184,6 +1184,11 @@ const {
     void findCar()
   },
 })
+
+/** 跳转到设置页，并自动滚动到高德地图配置区 */
+function goAmapSettings() {
+  router.push({ path: '/settings', query: { section: 'amap' } })
+}
 
 async function goWalkNavigation() {
   const loc = location.value

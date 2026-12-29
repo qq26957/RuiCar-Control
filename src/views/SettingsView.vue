@@ -355,7 +355,7 @@
     </SectionCard>
 
     <!-- ============ 高德地图 ============ -->
-    <SectionCard title="高德地图">
+    <SectionCard id="settings-amap" title="高德地图">
       <div class="card list-card">
         <div class="list-row column">
           <div class="row-head">
@@ -625,8 +625,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showToast } from 'vant'
 import AppIcon from '@/components/AppIcon.vue'
 import SectionCard from '@/components/SectionCard.vue'
@@ -644,6 +644,7 @@ import { compressImageToDataUrl } from '@/utils/image'
 import { inferVehicleBodyType, VEHICLE_BODY_LABELS } from '@/utils/vehicleBody'
 
 const router = useRouter()
+const route = useRoute()
 const session = useSessionStore()
 const settings = useSettingsStore()
 const vehicle = useVehicleStore()
@@ -912,6 +913,14 @@ onMounted(async () => {
     deviceInfo.value = await getDeviceInfo()
   } catch {
     /* 使用默认值 */
+  }
+  // 从定位页「去设置高德 Key」等入口跳转而来时，滚动到高德地图配置区
+  if (route.query.section === 'amap') {
+    await nextTick()
+    document.getElementById('settings-amap')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    })
   }
 })
 

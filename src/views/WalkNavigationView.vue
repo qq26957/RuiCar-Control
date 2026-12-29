@@ -11,7 +11,7 @@
       <span>{{ mapError }}</span>
       <div class="overlay-actions">
         <van-button size="mini" round type="primary" @click="retryMap">重试</van-button>
-        <van-button size="mini" round plain @click="router.replace('/settings')">
+        <van-button size="mini" round plain @click="router.replace({ path: '/settings', query: { section: 'amap' } })">
           检查 Key
         </van-button>
       </div>
@@ -126,6 +126,7 @@ import {
   getPhonePosition,
   hapticSuccess,
   hapticTap,
+  onAppStateChange,
   watchPhoneHeading,
   watchPhonePosition,
   type LocationPermissionLevel,
@@ -937,6 +938,8 @@ async function retryNavigation() {
 
 function cleanupAll() {
   walkingSeq++
+  stopAppStateWatch?.()
+  stopAppStateWatch = null
   stopReplanTimer()
   stopStaleCheck()
   stopPhonePositionWatch()
@@ -1005,21 +1008,53 @@ watch(
   },
 )
 
+/* ------------------------------ 前后台切换 ------------------------------ */
+
+// 回到前台时后台停留超过该时长，视为导航已中断，需要按最新位置重新规划路线
+const BACKGROUND_RESET_MS = 10 * 60 * 1000
+let appInBackground = false
+let backgroundedAt = 0
+let stopAppStateWatch: (() => void) | null = null
+
+/** 退到后台：立即释放陀螺仪 / 原生定位 / 定时请求，后台不保留任何高耗电任务 */
+function handleAppBackground() {
+  if (appInBackground) return
+  appInBackground = true
+  backgroundedAt = Date.now()
+  stopPhonePositionWatch()
+  stopHeadingWatch?.()
+  stopHeadingWatch = null
+  stopReplanTimer()
+  stopStaleCheck()
+}
+
+/** 回到前台：恢复陀螺仪与定位监听；后台超过 10 分钟时重新规划一次路线 */
+function handleAppForeground() {
+  if (!appInBackground) return
+  appInBackground = false
+  const pausedMs = backgroundedAt ? Date.now() - backgroundedAt : 0
+  backgroundedAt = 0
+  const needReplan =
+    pausedMs >= BACKGROUND_RESET_MS && walkingActive.value && !walkingArrived.value
+  void refreshPhonePosition({ silent: true })
+    .then(() => {
+      if (needReplan && walkingActive.value && !walkingArrived.value) {
+        void replanWalking('periodic')
+      }
+    })
+    .catch(() => undefined)
+  startHeadingWatch().catch(() => undefined)
+  if (walkingActive.value && !walkingArrived.value) {
+    startReplanTimer()
+    startStaleCheck()
+  }
+}
+
 function handleVisibilityChange() {
   if (document.visibilityState === 'visible') {
-    refreshPhonePosition({ silent: true }).catch(() => undefined)
-    startHeadingWatch().catch(() => undefined)
-    if (walkingActive.value && !walkingArrived.value) {
-      startReplanTimer()
-      startStaleCheck()
-    }
+    handleAppForeground()
   } else {
-    // 退到后台时释放原生定位与罗盘传感器监听，并暂停定时重规划 / 看门狗，避免后台持续耗电
-    stopPhonePositionWatch()
-    stopHeadingWatch?.()
-    stopHeadingWatch = null
-    stopReplanTimer()
-    stopStaleCheck()
+    handleAppBackground()
   }
 }
 
@@ -1031,6 +1066,11 @@ onMounted(async () => {
     await vehicle.refreshLocation().catch(() => null)
   }
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  // 原生前后台回调兜底（WebView 未派发 visibilitychange 时也能停止 / 恢复传感器与定位）
+  stopAppStateWatch = onAppStateChange((active) => {
+    if (active) handleAppForeground()
+    else handleAppBackground()
+  })
 
   await refreshPhonePosition({ silent: true, focus: true })
   startHeadingWatch().catch(() => undefined)

@@ -924,3 +924,16 @@ export function onAppActive(handler: () => void): () => void {
     listener.then((l) => l.remove()).catch(() => undefined);
   };
 }
+
+/** 监听 App 前后台切换（true = 回到前台，false = 进入后台），返回取消监听函数 */
+export function onAppStateChange(
+  handler: (isActive: boolean) => void,
+): () => void {
+  if (!isNative()) return () => undefined;
+  const listener = App.addListener("appStateChange", ({ isActive }) =>
+    handler(isActive),
+  );
+  return () => {
+    listener.then((l) => l.remove()).catch(() => undefined);
+  };
+}
