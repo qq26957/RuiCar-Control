@@ -4,7 +4,11 @@
       <div>
         <h1>消息中心</h1>
         <div class="sub">
-          {{ currentVehicle?.name || '我的座驾' }} ·
+          {{
+            session.vehicles.length > 1
+              ? `${session.vehicles.length} 台车辆`
+              : currentVehicle?.name || '我的座驾'
+          }} ·
           {{ alerts.length ? `${alerts.length} 条车辆提醒` : '暂无车辆提醒' }} ·
           {{
             notices.notices.length ? `${notices.notices.length} 条告警消息` : '暂无告警消息'
@@ -14,7 +18,7 @@
       <button
         type="button"
         class="icon-btn"
-        :class="{ spinning: vehicle.refreshing }"
+        :class="{ spinning: vehicle.refreshing || vehicle.statusesLoading }"
         aria-label="刷新"
         @click="manualRefresh"
       >
@@ -75,8 +79,17 @@
                 {{ noticeValue(n) }}
               </span>
             </span>
-            <span class="notice-detail">{{ n.detail }}</span>
+            <TyreAlertTags
+              v-if="n.kind === 'tyre' && n.tyres.length"
+              class="notice-tyres"
+              :items="n.tyres"
+            />
+            <span v-else class="notice-detail">{{ n.detail }}</span>
             <span class="notice-meta">
+              <span
+                v-if="n.vehicleId && n.vehicleId !== currentVehicle?.id"
+                class="notice-other-tag"
+              >其他车辆</span>
               {{ n.vehicleName }}
               <template v-if="n.vehiclePlate"> · {{ n.vehiclePlate }}</template>
               · {{ formatRelative(n.time) }} · 点击查看
@@ -98,7 +111,7 @@
     <!-- ============ 车辆提醒 ============ -->
     <SectionCard title="车辆提醒">
       <div v-if="alerts.length" class="card alert-card">
-        <div v-for="a in alerts" :key="a.id" class="alert-row">
+        <div v-for="a in alerts" :key="`${a.vehicleId}-${a.id}`" class="alert-row">
           <span class="alert-icon" :class="a.tone">
             <AppIcon :name="a.icon" :size="18" />
           </span>
@@ -106,6 +119,12 @@
             <div class="alert-title-row">
               <span class="alert-title" :class="a.tone">{{ a.title }}</span>
               <span class="alert-level" :class="a.tone">{{ levelText(a.level) }}</span>
+            </div>
+            <div class="alert-owner-row">
+              <span class="alert-owner">
+                {{ a.vehicleName }}<template v-if="a.vehiclePlate"> · {{ a.vehiclePlate }}</template>
+              </span>
+              <span v-if="!a.isCurrent" class="alert-other-tag">其他车辆</span>
             </div>
             <div v-if="a.detail" class="alert-detail">{{ a.detail }}</div>
             <div class="alert-foot">
@@ -117,7 +136,7 @@
                 type="button"
                 class="alert-action"
                 :class="a.tone"
-                @click="goFix(a.action.focus)"
+                @click="handleAlertAction(a)"
               >
                 {{ a.action.label }}
                 <AppIcon name="chevronRight" :size="13" />
@@ -127,12 +146,20 @@
         </div>
       </div>
 
+      <div v-else-if="vehicle.statusesLoading" class="card empty-card">
+        <van-loading size="22" />
+        <div class="empty-title">正在汇总车辆提醒</div>
+        <p class="empty-desc">
+          正在读取账户下 {{ session.vehicles.length }} 台车辆的状态，请稍候。
+        </p>
+      </div>
+
       <div v-else class="card empty-card">
         <span class="empty-icon ok"><AppIcon name="shield" :size="26" /></span>
         <div class="empty-title">车辆状态良好</div>
         <p class="empty-desc">
-          当前未检测到车门、车窗、胎压、电量或充电相关的异常提醒，车辆状态更新于
-          {{ status ? formatRelative(status.updatedAt) : '--' }}。
+          账户下车辆未检测到车门、车窗、胎压、电量或充电相关的异常提醒，车辆状态更新于
+          {{ statusUpdatedAt ? formatRelative(statusUpdatedAt) : '--' }}。
         </p>
       </div>
     </SectionCard>
@@ -259,6 +286,7 @@
           <span v-if="selectedNotice.vehiclePlate" class="pill">
             {{ selectedNotice.vehiclePlate }}
           </span>
+          <span v-if="selectedNoticeIsOther" class="pill amber">其他车辆</span>
         </div>
         <div v-if="selectedNotice.kind !== 'tyre'" class="notice-detail-gauge">
           <span class="notice-detail-value">
@@ -268,7 +296,19 @@
             低于安全阈值 {{ selectedNotice.threshold }}%
           </span>
         </div>
-        <p class="notice-detail-text">{{ selectedNotice.detail }}</p>
+        <div
+          v-if="selectedNotice.kind === 'tyre' && selectedNotice.tyres.length"
+          class="notice-detail-tyres"
+        >
+          <TyreAlertTags :items="selectedNotice.tyres" size="lg" />
+        </div>
+        <p v-else class="notice-detail-text">{{ selectedNotice.detail }}</p>
+        <div
+          v-if="selectedNotice.kind === 'tyre'"
+          class="notice-detail-threshold tyre-threshold"
+        >
+          安全阈值 {{ (selectedNotice.threshold / 100).toFixed(2) }} bar，当前低于阈值
+        </div>
         <div class="notice-detail-advice">
           <AppIcon name="info" :size="15" />
           <span>{{ noticeAdvice(selectedNotice) }}</span>
@@ -276,6 +316,10 @@
         <div class="notice-detail-meta">
           <span>{{ formatTime(selectedNotice.time) }}</span>
           <span>{{ formatRelative(selectedNotice.time) }}</span>
+        </div>
+        <div v-if="selectedNoticeIsOther" class="notice-detail-switch-tip">
+          <AppIcon name="info" :size="14" />
+          <span>该告警来自「{{ selectedNotice.vehicleName }}」，处理时将切换到该车辆</span>
         </div>
         <div class="notice-detail-actions" :class="{ single: selectedNotice.kind === 'tyre' }">
           <van-button block round plain @click="detailVisible = false">关闭</van-button>
@@ -294,12 +338,14 @@ import { useRouter } from 'vue-router'
 import { showConfirmDialog, showToast } from 'vant'
 import AppIcon from '@/components/AppIcon.vue'
 import SectionCard from '@/components/SectionCard.vue'
+import TyreAlertTags from '@/components/TyreAlertTags.vue'
 import {
   maintenanceDaysText,
   maintenanceKmText,
   maintenanceReminderDetail,
   maintenanceReminderTitle,
 } from '@/services/maintenance-policy'
+import { useEnergyAlertStore } from '@/stores/energyAlert'
 import { useMaintenanceStore } from '@/stores/maintenance'
 import { useNoticesStore, type EnergyNotice } from '@/stores/notices'
 import { useSessionStore } from '@/stores/session'
@@ -307,7 +353,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { ACTIVITY_RETENTION_MS, useVehicleStore } from '@/stores/vehicle'
 import { formatDateFullCN, formatNumber } from '@/utils/dates'
 import { formatRelative, formatTime } from '@/utils/format'
-import type { AlertLevel, VehicleAlert } from '@/types/vehicle'
+import type { AlertLevel, VehicleAlert, VehicleStatus } from '@/types/vehicle'
 
 const router = useRouter()
 const session = useSessionStore()
@@ -315,6 +361,7 @@ const vehicle = useVehicleStore()
 const notices = useNoticesStore()
 const settings = useSettingsStore()
 const maintenance = useMaintenanceStore()
+const energyAlert = useEnergyAlertStore()
 
 type AlertTone = 'red' | 'amber' | 'blue'
 /** 车控页定位锚点：车窗 / 天窗 / 后备箱 / 门锁 */
@@ -324,9 +371,20 @@ interface AlertAction {
   focus: AlertFocus
 }
 interface AlertRow extends VehicleAlert {
+  /** 告警所属车辆（消息中心会汇总账户下全部车辆） */
+  vehicleId: string
+  vehicleName: string
+  vehiclePlate: string
+  isCurrent: boolean
   tone: AlertTone
   icon: string
   action?: AlertAction
+}
+
+interface VehicleTarget {
+  id: string
+  name: string
+  plate?: string
 }
 
 /** 高一级（橙色）告警：车窗、天窗、后备箱、解锁；严重告警为红色，其余提醒为蓝色 */
@@ -350,6 +408,27 @@ const selectedNotice = ref<EnergyNotice | null>(null)
 
 const currentVehicle = computed(() => session.currentVehicle)
 const status = computed(() => vehicle.status)
+/** 当前详情弹窗中的告警是否来自其他车辆 */
+const selectedNoticeIsOther = computed(
+  () =>
+    !!selectedNotice.value?.vehicleId &&
+    selectedNotice.value.vehicleId !== currentVehicle.value?.id,
+)
+/** 账户下全部车辆的最新状态（当前车辆以实时状态为准） */
+const accountStatuses = computed<Record<string, VehicleStatus>>(() => {
+  const merged: Record<string, VehicleStatus> = { ...vehicle.allStatuses }
+  if (currentVehicle.value && status.value) {
+    merged[currentVehicle.value.id] = status.value
+  }
+  return merged
+})
+/** 账户下车辆状态的最近更新时间 */
+const statusUpdatedAt = computed<number | null>(() => {
+  const times = Object.values(accountStatuses.value)
+    .map((s) => s.updatedAt)
+    .filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
+  return times.length ? Math.max(...times) : null
+})
 /** 「不提醒」模式下不再展示能源告警框 */
 const energyAlertEnabled = computed(() => settings.energyAlertMode !== 'none')
 /** 胎压异常消息属于严重告警，不受能源低量告警开关影响 */
@@ -360,19 +439,31 @@ const hasTyreNotice = computed(() => notices.notices.some((n) => n.kind === 'tyr
 
 const alerts = computed<AlertRow[]>(() => {
   const order: Record<AlertLevel, number> = { danger: 0, warn: 1, info: 2 }
-  const rows = (vehicle.status?.alerts ?? []).map<AlertRow>((a) => {
-    const action = ALERT_ACTIONS[a.id]
-    const tone: AlertTone = a.level === 'danger' ? 'red' : action ? 'amber' : 'blue'
-    return {
-      ...a,
-      tone,
-      icon: ALERT_ICONS[a.id] ?? iconFor(a.level),
-      action,
+  const rows: AlertRow[] = []
+  for (const v of session.vehicles) {
+    const vehicleStatus = accountStatuses.value[v.id]
+    if (!vehicleStatus) continue
+    for (const a of vehicleStatus.alerts ?? []) {
+      const action = ALERT_ACTIONS[a.id]
+      const tone: AlertTone = a.level === 'danger' ? 'red' : action ? 'amber' : 'blue'
+      rows.push({
+        ...a,
+        vehicleId: v.id,
+        vehicleName: v.name || '我的座驾',
+        vehiclePlate: v.plate || '',
+        isCurrent: v.id === currentVehicle.value?.id,
+        tone,
+        icon: ALERT_ICONS[a.id] ?? iconFor(a.level),
+        action,
+      })
     }
-  })
+  }
   return rows.sort((a, b) => {
+    // 当前车辆优先，其次按严重程度、级别与时间排序
+    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1
     if (a.tone !== b.tone) return ALERT_TONE_ORDER[a.tone] - ALERT_TONE_ORDER[b.tone]
-    return order[a.level] - order[b.level]
+    if (order[a.level] !== order[b.level]) return order[a.level] - order[b.level]
+    return b.time - a.time
   })
 })
 
@@ -461,19 +552,88 @@ function openNotice(notice: EnergyNotice) {
   if (!notice.read) void notices.markRead(notice.id)
 }
 
-function onNoticePrimary() {
-  const kind = selectedNotice.value?.kind
+async function onNoticePrimary() {
+  const notice = selectedNotice.value
+  if (!notice) return
+  // 告警属于其他车辆时，先确认是否切换车辆再处理
+  const switched = await confirmSwitchVehicle({
+    id: notice.vehicleId,
+    name: notice.vehicleName,
+    plate: notice.vehiclePlate,
+  })
+  if (!switched) return
   detailVisible.value = false
-  if (kind === 'tyre') {
-    router.push('/home')
+  if (notice.kind === 'tyre') {
+    // 跳转首页并定位到胎压监测区
+    router.push({ path: '/home', query: { section: 'tyre' } })
     return
   }
   router.push('/location')
 }
 
+/** 告警不属于当前车辆时，先确认并切换到对应车辆 */
+async function confirmSwitchVehicle(target: VehicleTarget): Promise<boolean> {
+  const current = currentVehicle.value
+  if (!current || !target.id || target.id === current.id) return true
+  const targetVehicle = session.vehicles.find((v) => v.id === target.id)
+  if (!targetVehicle) {
+    showToast('该车辆已不在当前账户下')
+    return false
+  }
+  const targetName = targetVehicle.name || target.name || '我的座驾'
+  const targetPlate = targetVehicle.plate || target.plate || ''
+  try {
+    await showConfirmDialog({
+      title: '切换车辆',
+      message: `该告警来自「${targetName}」${targetPlate ? `（${targetPlate}）` : ''}，当前选中的是「${current.name || '我的座驾'}」。是否切换到该车辆并处理？`,
+      messageAlign: 'left',
+      confirmButtonText: '切换并处理',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return false
+  }
+  await session.selectVehicle(targetVehicle.id)
+  await vehicle.loadCurrent(true)
+  return true
+}
+
+/** 车辆提醒的处理入口：其他车辆需先确认切换 */
+async function handleAlertAction(row: AlertRow) {
+  if (!row.action) return
+  const switched = await confirmSwitchVehicle({
+    id: row.vehicleId,
+    name: row.vehicleName,
+    plate: row.vehiclePlate,
+  })
+  if (!switched) return
+  goFix(row.action.focus)
+}
+
 /** 跳转到车控页对应控制项并自动定位高亮 */
 function goFix(focus: AlertFocus) {
   router.push({ path: '/control', query: { focus } })
+}
+
+/** 拉取全部车辆状态，并为其他车辆补生成能源 / 胎压告警消息 */
+async function syncAccountNotices() {
+  await settings.hydrate()
+  await notices.hydrate()
+  await vehicle.loadAccountStatuses()
+  const currentId = currentVehicle.value?.id
+  await Promise.all(
+    session.vehicles
+      .filter((v) => v.id !== currentId)
+      .map(async (v) => {
+        const vehicleStatus = accountStatuses.value[v.id]
+        if (!vehicleStatus) return
+        try {
+          await energyAlert.syncVehicleNotices(v, vehicleStatus)
+        } catch {
+          /* 单台车告警生成失败不影响其他车辆 */
+        }
+      }),
+  )
 }
 
 async function clearNotices() {
@@ -492,6 +652,7 @@ async function clearNotices() {
 
 async function manualRefresh() {
   await vehicle.refresh()
+  await syncAccountNotices()
   if (!vehicle.error) showToast('已刷新车辆提醒')
 }
 
@@ -519,6 +680,8 @@ onMounted(() => {
   if (!vehicle.status && !vehicle.loading) {
     vehicle.loadCurrent().catch(() => undefined)
   }
+  // 汇总账户下全部车辆的提醒与告警消息
+  syncAccountNotices().catch(() => undefined)
 })
 </script>
 
@@ -577,6 +740,10 @@ onMounted(() => {
 .notice-card {
   padding: 2px 0;
   overflow: hidden;
+}
+
+.empty-card .van-loading {
+  margin-bottom: 8px;
 }
 
 .notice-row {
@@ -660,6 +827,10 @@ onMounted(() => {
   font-size: 11.5px;
 }
 
+.notice-tyres {
+  margin-top: 3px;
+}
+
 .notice-row .notice-icon.fuel ~ .notice-main .notice-percent {
   color: var(--amber);
 }
@@ -679,6 +850,18 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.notice-other-tag {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .notice-chevron {
@@ -773,6 +956,17 @@ onMounted(() => {
   color: var(--text-3);
 }
 
+.notice-detail-threshold.tyre-threshold {
+  display: block;
+  margin-top: 9px;
+}
+
+.notice-detail-tyres {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+
 .notice-detail-text {
   margin: 14px 0 0;
   font-size: 13px;
@@ -808,6 +1002,25 @@ onMounted(() => {
   margin-top: 12px;
   font-size: 11px;
   color: var(--text-3);
+}
+
+.notice-detail-switch-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 11.5px;
+  line-height: 1.55;
+  text-align: left;
+}
+
+.notice-detail-switch-tip .app-icon {
+  margin-top: 2px;
+  flex-shrink: 0;
 }
 
 .notice-detail-actions {
@@ -865,6 +1078,34 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+
+.alert-owner-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.alert-owner {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alert-other-tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .alert-title {

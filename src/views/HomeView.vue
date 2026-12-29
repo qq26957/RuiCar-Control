@@ -389,7 +389,7 @@
       </SectionCard>
 
       <!-- 胎压 -->
-      <SectionCard title="胎压监测">
+      <SectionCard id="home-tyre" title="胎压监测">
         <div class="card tyres">
           <div
             v-for="t in tyreList"
@@ -468,8 +468,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import AppIcon from '@/components/AppIcon.vue'
 import CarIllustration from '@/components/CarIllustration.vue'
@@ -493,6 +493,7 @@ import { isVolt12Abnormal, normalizeVolt12 } from '@/utils/volt12'
 import type { WindowPos } from '@/types/vehicle'
 
 const router = useRouter()
+const route = useRoute()
 const session = useSessionStore()
 const settings = useSettingsStore()
 const vehicle = useVehicleStore()
@@ -925,6 +926,16 @@ async function resetCarPhoto() {
 }
 
 onBeforeUnmount(clearCarPress)
+
+// 从消息中心「查看胎压监测」跳转而来时，滚动到首页胎压监测区
+onMounted(async () => {
+  if (route.query.section !== 'tyre') return
+  await nextTick()
+  document.getElementById('home-tyre')?.scrollIntoView({
+    behavior: 'smooth',
+    block: 'start',
+  })
+})
 
 async function manualRefresh() {
   await vehicle.refresh()

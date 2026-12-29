@@ -4,7 +4,12 @@ import { useNoticesStore } from "./notices";
 import { useSessionStore } from "./session";
 import { useSettingsStore } from "./settings";
 import { useVehicleStore } from "./vehicle";
-import { tyreAlertDetail, tyreAlertSignature } from "@/utils/tyre";
+import type { VehicleInfo, VehicleStatus } from "@/types/vehicle";
+import {
+  getAbnormalTyres,
+  tyreAlertDetail,
+  tyreAlertSignature,
+} from "@/utils/tyre";
 
 /** 电量 / 油量告警阈值（低于该值触发） */
 export const ENERGY_BATTERY_THRESHOLD = 10;
@@ -34,15 +39,13 @@ export const useEnergyAlertStore = defineStore("energyAlert", {
     popupNotices: [] as EnergyNotice[],
   }),
   actions: {
-    /** 车辆状态就绪后调用：生成胎压异常严重告警消息，并按设置评估能源告警 */
-    async evaluate() {
+    /** 汇总单辆车的胎压 / 能源告警并写入消息中心，返回本次新增消息 */
+    async collectVehicleNotices(
+      current: VehicleInfo,
+      status: VehicleStatus,
+    ): Promise<EnergyNotice[]> {
       const settings = useSettingsStore();
-      if (!settings.hydrated) return;
-      const session = useSessionStore();
-      const vehicle = useVehicleStore();
-      const current = session.currentVehicle;
-      const status = vehicle.status;
-      if (!current || !status) return;
+      if (!settings.hydrated) return [];
 
       const notices = useNoticesStore();
       const freshNotices: EnergyNotice[] = [];
@@ -53,7 +56,16 @@ export const useEnergyAlertStore = defineStore("energyAlert", {
       if (tyreSignature && tyreSignature !== lastTyreSignature) {
         tyreAlertSignatures.set(current.id, tyreSignature);
         const created = await notices.upsert(current, [
-          { kind: "tyre", detail: tyreAlertDetail(status.tyres) },
+          {
+            kind: "tyre",
+            detail: tyreAlertDetail(status.tyres),
+            // 保存具体轮位与气压，供告警消息列表 / 弹窗突出展示
+            tyres: getAbnormalTyres(status.tyres).map(({ label, info }) => ({
+              label,
+              pressureKpa: info.pressureKpa,
+              status: info.status,
+            })),
+          },
         ]);
         freshNotices.push(...created);
       } else if (!tyreSignature && lastTyreSignature) {
@@ -94,11 +106,29 @@ export const useEnergyAlertStore = defineStore("energyAlert", {
         }
       }
 
+      return freshNotices;
+    },
+
+    /** 车辆状态就绪后调用：生成告警消息，并按设置决定是否弹窗 */
+    async evaluate() {
+      const settings = useSettingsStore();
+      const session = useSessionStore();
+      const vehicleStore = useVehicleStore();
+      const current = session.currentVehicle;
+      const status = vehicleStore.status;
+      if (!current || !status) return;
+
+      const freshNotices = await this.collectVehicleNotices(current, status);
       if (settings.energyAlertMode !== "popup" || !freshNotices.length) return;
 
       this.popupNotices = freshNotices;
       this.popupVisible = true;
       this.triggerFlash();
+    },
+
+    /** 为其他车辆补生成告警消息（消息中心聚合多车时使用，不弹窗） */
+    async syncVehicleNotices(vehicleInfo: VehicleInfo, status: VehicleStatus) {
+      return this.collectVehicleNotices(vehicleInfo, status);
     },
 
     triggerFlash() {

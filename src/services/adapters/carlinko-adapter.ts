@@ -206,9 +206,6 @@ export class CarLinkoAdapter implements VehicleAdapter {
   private tokenAt = 0;
   private email = "";
   private password = "";
-  private vehicleId = "";
-  private deviceSn = "";
-  private vin = "";
   private userId = "";
   private vehicles: VehicleInfo[] = [];
   private rawById = new Map<string, RawVehicle>();
@@ -503,7 +500,6 @@ export class CarLinkoAdapter implements VehicleAdapter {
     this.vehicles = [];
     this.rawById.clear();
     this.userId = "";
-    this.vin = "";
 
     if (this.email && this.password) {
       try {
@@ -514,8 +510,6 @@ export class CarLinkoAdapter implements VehicleAdapter {
     } else if (manualToken) {
       this.token = manualToken;
       this.tokenAt = Date.now();
-      this.vehicleId = manualVehicleId;
-      this.deviceSn = manualDeviceSn;
     } else {
       return {
         ok: false,
@@ -528,13 +522,6 @@ export class CarLinkoAdapter implements VehicleAdapter {
       if (!vehicles.length) {
         return { ok: false, message: "该 CarLinko 账号下未发现已绑定车辆" };
       }
-      // 手动指定 vehicleId 时优先选中它
-      const chosen =
-        (manualVehicleId && vehicles.find((v) => v.id === manualVehicleId)) ||
-        vehicles[0];
-      this.vehicleId = chosen.id;
-      this.deviceSn = chosen.deviceSn || manualDeviceSn;
-      this.vin = chosen.vin || "";
     } catch (err: any) {
       // 手动 Token 场景允许只填 vehicleId + deviceSn 直接使用
       if (manualToken && manualVehicleId && manualDeviceSn) {
@@ -582,9 +569,6 @@ export class CarLinkoAdapter implements VehicleAdapter {
     this.tokenAt = 0;
     this.email = "";
     this.password = "";
-    this.vehicleId = "";
-    this.deviceSn = "";
-    this.vin = "";
     this.userId = "";
     this.vehicles = [];
     this.rawById.clear();
@@ -598,14 +582,26 @@ export class CarLinkoAdapter implements VehicleAdapter {
     return [...this.vehicles];
   }
 
-  private syncVehicle(vehicle: VehicleInfo) {
-    this.vehicleId = vehicle.id || this.vehicleId;
+  /**
+   * 解析本次请求要操作的车辆参数（vehicleId / deviceSn / vin）。
+   * 每次调用都从传入的车辆计算，不缓存到实例上：
+   * 避免切换车辆或并发请求时把指令发到上一辆车的 T-Box。
+   */
+  private resolveTarget(vehicle: VehicleInfo): {
+    vehicleId: string;
+    deviceSn: string;
+    vin: string;
+  } {
     const raw = this.rawById.get(vehicle.id);
-    this.deviceSn =
-      vehicle.deviceSn ||
-      (raw ? String(raw.deviceId ?? raw.deviceSn ?? "") : "") ||
-      this.deviceSn;
-    this.vin = vehicle.vin || (raw ? String(raw.vin ?? "") : "") || this.vin;
+    return {
+      vehicleId: vehicle.id || "",
+      deviceSn:
+        vehicle.deviceSn ||
+        (raw
+          ? String(raw.deviceId ?? raw.deviceSn ?? raw.device_sn ?? "")
+          : ""),
+      vin: vehicle.vin || (raw ? String(raw.vin ?? "") : ""),
+    };
   }
 
   async getCapabilities(vehicle: VehicleInfo): Promise<VehicleCapabilities> {
@@ -655,8 +651,8 @@ export class CarLinkoAdapter implements VehicleAdapter {
   }
 
   async getStatus(vehicle: VehicleInfo): Promise<VehicleStatus> {
-    this.syncVehicle(vehicle);
-    const vid = encodeURIComponent(this.vehicleId || vehicle.id);
+    const target = this.resolveTarget(vehicle);
+    const vid = encodeURIComponent(target.vehicleId || vehicle.id);
     const env = await this.authedCall(`/user/vehicle/state/${vid}`, {
       method: "GET",
     });
@@ -761,8 +757,7 @@ export class CarLinkoAdapter implements VehicleAdapter {
   }
 
   async getLocation(vehicle: VehicleInfo): Promise<LocationInfo | null> {
-    this.syncVehicle(vehicle);
-    const sn = this.deviceSn || vehicle.deviceSn;
+    const sn = this.resolveTarget(vehicle).deviceSn || vehicle.deviceSn;
     if (!sn) return null;
     // showAddress 标志是反的：0 返回逆地理编码地址，1 只返回坐标
     // 该接口签名只包含 timestamp（与 openlinko logger 一致）
@@ -807,10 +802,13 @@ export class CarLinkoAdapter implements VehicleAdapter {
     return tail.startsWith("74") && tail.length === 4;
   }
 
-  private async sendControlOnce(data: string): Promise<ApiEnvelope> {
+  private async sendControlOnce(
+    target: { vehicleId: string; deviceSn: string },
+    data: string,
+  ): Promise<ApiEnvelope> {
     const body = {
-      vehicleId: this.vehicleId,
-      deviceSn: this.deviceSn,
+      vehicleId: target.vehicleId,
+      deviceSn: target.deviceSn,
       data,
       timeOut: 20,
     };
@@ -897,8 +895,9 @@ export class CarLinkoAdapter implements VehicleAdapter {
             : "该指令暂不支持 CarLinko 直连下发",
       };
     }
-    this.syncVehicle(vehicle);
-    if (!this.vehicleId || !this.deviceSn) {
+    // 本次指令的目标车辆在开始时固定下来，后续 await 期间即使切换车辆也不会串车
+    const target = this.resolveTarget(vehicle);
+    if (!target.vehicleId || !target.deviceSn) {
       return {
         ok: false,
         message: "缺少 vehicleId / deviceSn，请重新登录 CarLinko",
@@ -918,9 +917,9 @@ export class CarLinkoAdapter implements VehicleAdapter {
             /* ignore */
           }
         }
-        if (this.vin && this.userId) {
+        if (target.vin && this.userId) {
           try {
-            data = await buildControlPayload(plain, this.vin, this.userId);
+            data = await buildControlPayload(plain, target.vin, this.userId);
             encrypted = true;
           } catch {
             data = plain;
@@ -928,11 +927,11 @@ export class CarLinkoAdapter implements VehicleAdapter {
         }
       }
 
-      let env = await this.sendControlOnce(data);
+      let env = await this.sendControlOnce(target, data);
 
       // 加密帧被 T-Box 拒绝（旧固件要求明文）时回退明文重试一次
       if (encrypted && this.isFrameRejected(plain, env)) {
-        env = await this.sendControlOnce(plain);
+        env = await this.sendControlOnce(target, plain);
         encrypted = false;
       }
 
@@ -947,9 +946,9 @@ export class CarLinkoAdapter implements VehicleAdapter {
         try {
           await this.relogin();
           const retryData = encrypted
-            ? await buildControlPayload(plain, this.vin, this.userId)
+            ? await buildControlPayload(plain, target.vin, this.userId)
             : plain;
-          env = await this.sendControlOnce(retryData);
+          env = await this.sendControlOnce(target, retryData);
           result = this.interpretControlReply(plain, env);
         } catch {
           /* 保留首次结果 */

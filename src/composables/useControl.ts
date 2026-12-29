@@ -6,19 +6,25 @@ import { showToast } from "vant";
 import type { CommandResult, ControlCommand } from "@/types/adapter";
 import { hapticTap, verifyBiometric } from "@/services/native";
 import { useSettingsStore } from "@/stores/settings";
+import { useSessionStore } from "@/stores/session";
 import { useVehicleStore } from "@/stores/vehicle";
 
 export function useControl() {
   const settings = useSettingsStore();
+  const session = useSessionStore();
   const vehicle = useVehicleStore();
 
   const pinDialogVisible = ref(false);
   const pendingCommand = ref<ControlCommand | null>(null);
   const pendingSequence = ref<ControlCommand[] | null>(null);
+  /** 发起这次操作时选中的车辆，执行前会比对，防止切车后串车下发 */
+  const pendingVehicleId = ref<string | null>(null);
   const pendingTitle = ref("验证操作");
   const pendingOnSuccess = ref<((result: CommandResult) => void) | null>(null);
   /** 等待 PIN 确认的组合指令结果回调，用于让 runSequence 的 Promise 在确认/取消后结束 */
-  let pendingSequenceResolve: ((results: CommandResult[] | null) => void) | null = null;
+  let pendingSequenceResolve:
+    | ((results: CommandResult[] | null) => void)
+    | null = null;
   /** 解锁指纹验证进行中（供按钮展示 loading） */
   const unlockVerifying = ref(false);
 
@@ -30,8 +36,19 @@ export function useControl() {
     } else {
       pendingCommand.value = null;
       pendingOnSuccess.value = null;
+      pendingVehicleId.value = null;
     }
   });
+
+  /** 是否已切换到其他车辆（避免把上一辆车的操作发到新车） */
+  function vehicleChanged(targetId: string | null): boolean {
+    if (!targetId) return false;
+    return session.currentVehicle?.id !== targetId;
+  }
+
+  function abortBecauseSwitched() {
+    showToast({ message: "车辆已切换，操作已取消", icon: "warning" });
+  }
 
   /** 清空挂起状态并结束等待中的组合指令（results 为 null 表示未执行/已取消） */
   function settlePendingSequence(results: CommandResult[] | null) {
@@ -40,6 +57,7 @@ export function useControl() {
     pendingSequence.value = null;
     pendingCommand.value = null;
     pendingOnSuccess.value = null;
+    pendingVehicleId.value = null;
     resolve?.(results);
   }
 
@@ -67,7 +85,10 @@ export function useControl() {
       if (bio.status === "cancelled") {
         showToast("已取消解锁");
       } else if (bio.status === "not_enrolled") {
-        showToast({ message: "未录入指纹，请先在系统设置中录入指纹后重试", icon: "warning" });
+        showToast({
+          message: "未录入指纹，请先在系统设置中录入指纹后重试",
+          icon: "warning",
+        });
       } else {
         showToast({
           message: `指纹验证失败${bio.reason ? `：${bio.reason}` : "，请重试"}`,
@@ -91,6 +112,7 @@ export function useControl() {
       onSuccess?: (result: CommandResult) => void;
     } = {},
   ): Promise<CommandResult | null> {
+    const targetId = session.currentVehicle?.id ?? null;
     await hapticTap(settings.hapticEnabled);
     if (command.action === "unlock") {
       if (unlockVerifying.value) return null;
@@ -103,7 +125,12 @@ export function useControl() {
       pendingCommand.value = command;
       pendingTitle.value = options.title ?? "验证操作";
       pendingOnSuccess.value = options.onSuccess ?? null;
+      pendingVehicleId.value = targetId;
       pinDialogVisible.value = true;
+      return null;
+    }
+    if (vehicleChanged(targetId)) {
+      abortBecauseSwitched();
       return null;
     }
     const result = await vehicle.execute(command);
@@ -122,6 +149,7 @@ export function useControl() {
       title?: string;
     } = {},
   ): Promise<CommandResult[] | null> {
+    const targetId = session.currentVehicle?.id ?? null;
     await hapticTap(settings.hapticEnabled);
     if (commands.some((c) => c.action === "unlock")) {
       if (unlockVerifying.value) return null;
@@ -135,10 +163,15 @@ export function useControl() {
       pendingOnSuccess.value = null;
       pendingSequence.value = commands;
       pendingTitle.value = options.title ?? "验证操作";
+      pendingVehicleId.value = targetId;
       pinDialogVisible.value = true;
       return new Promise<CommandResult[] | null>((resolve) => {
         pendingSequenceResolve = resolve;
       });
+    }
+    if (vehicleChanged(targetId)) {
+      abortBecauseSwitched();
+      return null;
     }
     const results = await vehicle.executeSequence(commands);
     results.forEach((r) => toastResult(r));
@@ -152,6 +185,7 @@ export function useControl() {
     } else {
       pendingCommand.value = null;
       pendingOnSuccess.value = null;
+      pendingVehicleId.value = null;
     }
   }
 
@@ -165,6 +199,7 @@ export function useControl() {
       } else {
         pendingCommand.value = null;
         pendingOnSuccess.value = null;
+        pendingVehicleId.value = null;
       }
       return;
     }
@@ -172,10 +207,18 @@ export function useControl() {
     const onSuccess = pendingOnSuccess.value;
     const sequence = pendingSequence.value;
     const sequenceResolve = pendingSequenceResolve;
+    const targetId = pendingVehicleId.value;
     pendingCommand.value = null;
     pendingOnSuccess.value = null;
     pendingSequence.value = null;
     pendingSequenceResolve = null;
+    pendingVehicleId.value = null;
+    // PIN 输入期间切换了车辆：不再下发，避免把上一辆车的操作发到新车
+    if (vehicleChanged(targetId)) {
+      abortBecauseSwitched();
+      sequenceResolve?.(null);
+      return;
+    }
     if (sequence && sequence.length > 0) {
       try {
         const results = await vehicle.executeSequence(sequence, pin);

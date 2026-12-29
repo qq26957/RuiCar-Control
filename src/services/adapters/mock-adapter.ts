@@ -30,6 +30,9 @@ import { isVolt12Abnormal, volt12AlertDetail } from "@/utils/volt12";
 
 const STORAGE_KEY = "chery_mock_state_v5";
 
+/** 演示数据版本：升级后对已持久化的车态做一次性补充 */
+const STORE_VERSION = 3;
+
 interface MockLog {
   id: string;
   vehicleId: string;
@@ -39,6 +42,7 @@ interface MockLog {
 }
 
 interface MockStore {
+  version?: number;
   vehicles: VehicleInfo[];
   statuses: Record<string, VehicleStatus>;
   logs: MockLog[];
@@ -62,8 +66,9 @@ function makePhev(): { vehicle: VehicleInfo; status: VehicleStatus } {
     status: {
       online: true,
       updatedAt: now - 3 * 60 * 1000,
-      batteryPercent: 78,
-      evRangeKm: 96,
+      // 演示异常：动力电池电量低于 10% 安全阈值（触发低能源告警）
+      batteryPercent: 8,
+      evRangeKm: 10,
       fuelPercent: 62,
       fuelRangeKm: 512,
       odometerKm: 12846,
@@ -145,7 +150,8 @@ function makeFulwinA9(): { vehicle: VehicleInfo; status: VehicleStatus } {
       sunroof: "closed",
       trunkOpen: false,
       engineOn: false,
-      locked: true,
+      // 演示异常：另一台车未上锁（用于验证跨车辆告警与切换确认）
+      locked: false,
       climate: { on: false, mode: "off", targetTempC: 23 },
       seatHeat: { driver: 0, passenger: 0 },
       seatVent: { driver: 0, passenger: 0 },
@@ -252,6 +258,7 @@ function createDefaultStore(): MockStore {
   const sedan = makeFulwinA9();
   const ice = makeArrizo8();
   return {
+    version: STORE_VERSION,
     vehicles: [suv.vehicle, sedan.vehicle, ice.vehicle],
     statuses: {
       [suv.vehicle.id]: suv.status,
@@ -321,13 +328,49 @@ function migrateLegacyStore(store: MockStore): boolean {
   return changed;
 }
 
+/** 演示数据迁移：补充低能源告警与其他车辆的可操作告警（仅对旧缓存执行一次） */
+function migrateDemoData(store: MockStore): boolean {
+  const version = store.version ?? 1;
+  let changed = false;
+
+  if (version < 2) {
+    const phev = store.vehicles.find((v) => v.id === "mock-tiggo8");
+    const status = phev ? store.statuses[phev.id] : undefined;
+    if (phev && status) {
+      // 电量 8% 低于 10% 安全阈值，启动后会生成「动力电池电量过低」告警
+      status.batteryPercent = 8;
+      status.evRangeKm = 10;
+      status.updatedAt = Date.now();
+      status.alerts = buildAlerts(status, phev);
+      changed = true;
+    }
+  }
+
+  if (version < 3) {
+    const a9 = store.vehicles.find((v) => v.id === "mock-fulwina9");
+    const status = a9 ? store.statuses[a9.id] : undefined;
+    if (a9 && status) {
+      // 风云 A9 未上锁：消息中心会出现其他车辆的可操作告警，便于验证切换确认流程
+      status.locked = false;
+      status.updatedAt = Date.now();
+      status.alerts = buildAlerts(status, a9);
+      changed = true;
+    }
+  }
+
+  if (changed) store.version = STORE_VERSION;
+  return changed;
+}
+
 function loadStore(): MockStore {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as MockStore;
       if (parsed?.vehicles?.length) {
-        if (migrateLegacyStore(parsed)) saveStore(parsed);
+        const migrated = migrateLegacyStore(parsed);
+        const demoData = migrateDemoData(parsed);
+        if (migrated || demoData) saveStore(parsed);
         return parsed;
       }
     }

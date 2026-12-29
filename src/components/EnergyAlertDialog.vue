@@ -31,7 +31,12 @@
               </span>
               <div class="energy-alert-item-main">
                 <div class="energy-alert-item-title">{{ notice.title }}</div>
-                <div class="energy-alert-item-desc">{{ notice.detail }}</div>
+                <TyreAlertTags
+                  v-if="notice.kind === 'tyre' && notice.tyres.length"
+                  class="energy-alert-item-tyres"
+                  :items="notice.tyres"
+                />
+                <div v-else class="energy-alert-item-desc">{{ notice.detail }}</div>
               </div>
               <span
                 class="energy-alert-item-value"
@@ -64,6 +69,7 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
+import TyreAlertTags from '@/components/TyreAlertTags.vue'
 import { hapticTap } from '@/services/native'
 import { useEnergyAlertStore } from '@/stores/energyAlert'
 import type { EnergyNotice } from '@/stores/notices'
@@ -291,6 +297,10 @@ function goMessages() {
   font-size: 11px;
   line-height: 1.5;
   color: var(--text-2);
+}
+
+.energy-alert-item-tyres {
+  margin-top: 5px;
 }
 
 .energy-alert-item-value {

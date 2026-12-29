@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import type { AlertLevel, VehicleInfo } from "@/types/vehicle";
+import type { AlertLevel, TyreStatus, VehicleInfo } from "@/types/vehicle";
 import { storage } from "@/utils/storage";
 import { TYRE_LOW_KPA } from "@/utils/tyre";
 
@@ -7,6 +7,13 @@ const STORAGE_KEY = "chery:energy-notices:v1";
 const MAX_NOTICES = 30;
 
 export type EnergyNoticeKind = "battery" | "fuel" | "tyre";
+
+/** 胎压异常明细（轮位 + 当前气压），用于在告警消息中突出展示 */
+export interface TyreAlertInfo {
+  label: string;
+  pressureKpa: number | null;
+  status: TyreStatus;
+}
 
 export interface EnergyNotice {
   id: string;
@@ -20,6 +27,8 @@ export interface EnergyNotice {
   percent: number;
   /** 告警阈值（电量 10% / 油量 5% / 胎压 190 kPa） */
   threshold: number;
+  /** 胎压异常明细：具体轮位与当前气压（仅胎压消息使用） */
+  tyres: TyreAlertInfo[];
   time: number;
   read: boolean;
 }
@@ -29,6 +38,8 @@ export interface EnergyNoticeInput {
   percent?: number;
   /** 胎压异常等非百分比告警的补充描述 */
   detail?: string;
+  /** 胎压异常明细：具体轮位与当前气压 */
+  tyres?: TyreAlertInfo[];
 }
 
 function clampPercent(value: number): number {
@@ -52,6 +63,7 @@ function buildNotice(
       detail: input.detail || "检测到轮胎气压异常，请尽快检查胎压",
       percent: 0,
       threshold: TYRE_LOW_KPA,
+      tyres: input.tyres ?? [],
       time,
       read: false,
     };
@@ -71,9 +83,65 @@ function buildNotice(
       : `当前油量 ${percent}%，已低于 5% 安全阈值，建议尽快加油`,
     percent,
     threshold: isBattery ? 10 : 5,
+    tyres: [],
     time,
     read: false,
   };
+}
+
+function normalizeTyreAlerts(value: unknown): TyreAlertInfo[] {
+  if (!Array.isArray(value)) return [];
+  const result: TyreAlertInfo[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Partial<TyreAlertInfo>;
+    if (typeof item.label !== "string" || !item.label) continue;
+    const status: TyreStatus =
+      item.status === "low" ||
+      item.status === "incompatible" ||
+      item.status === "normal" ||
+      item.status === "unknown"
+        ? item.status
+        : "low";
+    result.push({
+      label: item.label,
+      pressureKpa:
+        typeof item.pressureKpa === "number" &&
+        Number.isFinite(item.pressureKpa)
+          ? item.pressureKpa
+          : null,
+      status,
+    });
+  }
+  return result;
+}
+
+/** 兼容旧版本已持久化的胎压消息：从描述文字中还原轮位与气压 */
+function parseTyreAlertsFromDetail(detail: string): TyreAlertInfo[] {
+  if (!detail) return [];
+  const result: TyreAlertInfo[] = [];
+  const text = detail.replace(/，?请检查胎压.*$/, "");
+  for (const raw of text.split("、")) {
+    const part = raw.trim();
+    const valueMatch = part.match(/^(左前|右前|左后|右后)\s+([\d.]+)\s*bar$/);
+    if (valueMatch) {
+      result.push({
+        label: valueMatch[1],
+        pressureKpa: Math.round(Number(valueMatch[2]) * 100),
+        status: "low",
+      });
+      continue;
+    }
+    const stateMatch = part.match(/^(左前|右前|左后|右后)(监测异常|胎压偏低)/);
+    if (stateMatch) {
+      result.push({
+        label: stateMatch[1],
+        pressureKpa: null,
+        status: stateMatch[2] === "监测异常" ? "incompatible" : "low",
+      });
+    }
+  }
+  return result;
 }
 
 function normalizeNotices(value: unknown): EnergyNotice[] {
@@ -103,6 +171,8 @@ function normalizeNotices(value: unknown): EnergyNotice[] {
         ? "动力电池电量过低"
         : "燃油油量过低";
     const defaultThreshold = isTyre ? TYRE_LOW_KPA : isBattery ? 10 : 5;
+    const detail = typeof item.detail === "string" ? item.detail : "";
+    const tyreAlerts = isTyre ? normalizeTyreAlerts(item.tyres) : [];
     result.push({
       id: item.id,
       vehicleId: typeof item.vehicleId === "string" ? item.vehicleId : "",
@@ -124,6 +194,11 @@ function normalizeNotices(value: unknown): EnergyNotice[] {
         typeof item.threshold === "number" && Number.isFinite(item.threshold)
           ? item.threshold
           : defaultThreshold,
+      tyres: isTyre
+        ? tyreAlerts.length
+          ? tyreAlerts
+          : parseTyreAlertsFromDetail(detail)
+        : [],
       time:
         typeof item.time === "number" && Number.isFinite(item.time)
           ? item.time

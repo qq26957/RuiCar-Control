@@ -68,6 +68,8 @@ function pruneActivity(list: unknown, now = Date.now()): ActivityLog[] {
 export const useVehicleStore = defineStore("vehicle", {
   state: () => ({
     status: null as VehicleStatus | null,
+    /** 当前 status 属于哪辆车：切换车辆后若不匹配则丢弃旧车数据 */
+    statusVehicleId: null as string | null,
     capabilities: defaultCapabilities(),
     loading: false,
     refreshing: false,
@@ -78,6 +80,9 @@ export const useVehicleStore = defineStore("vehicle", {
     /** 操作记录（本地保存近 7 天） */
     activity: [] as ActivityLog[],
     activityHydrated: false,
+    /** 账户下全部车辆的最新状态（消息中心跨车辆汇总告警用） */
+    allStatuses: {} as Record<string, VehicleStatus>,
+    statusesLoading: false,
   }),
   getters: {
     hasStatus: (state) => state.status !== null,
@@ -92,11 +97,14 @@ export const useVehicleStore = defineStore("vehicle", {
   actions: {
     reset() {
       this.status = null;
+      this.statusVehicleId = null;
       this.capabilities = defaultCapabilities();
       this.loading = false;
       this.refreshing = false;
       this.error = "";
       this.busyAction = null;
+      this.allStatuses = {};
+      this.statusesLoading = false;
       // 操作记录按近 7 天本地保存，退出登录不清空
     },
 
@@ -143,6 +151,13 @@ export const useVehicleStore = defineStore("vehicle", {
       const vehicle = session.currentVehicle;
       const adapter = session.adapter;
       if (!vehicle) return;
+      const targetId = vehicle.id;
+      // 已切换到其他车辆：先清空上一辆车的车况，避免旧车状态被当成新车展示/误操作
+      if (this.statusVehicleId && this.statusVehicleId !== targetId) {
+        this.status = null;
+        this.capabilities = defaultCapabilities();
+        this.busyAction = null;
+      }
       if (!silent) this.loading = true;
       this.error = "";
       try {
@@ -150,9 +165,13 @@ export const useVehicleStore = defineStore("vehicle", {
           adapter.getCapabilities(vehicle),
           adapter.getStatus(vehicle),
         ]);
+        // 请求期间又切换了车辆：丢弃这次结果，防止旧车数据覆盖新车
+        if (session.currentVehicle?.id !== targetId) return;
         this.capabilities = caps;
         this.status = status;
+        this.statusVehicleId = targetId;
       } catch (err: any) {
+        if (session.currentVehicle?.id !== targetId) return;
         this.error = err?.message ?? "车辆状态获取失败";
         if (!silent) throw err;
       } finally {
@@ -178,6 +197,32 @@ export const useVehicleStore = defineStore("vehicle", {
         }
       } finally {
         this.refreshing = false;
+      }
+    },
+
+    /** 拉取账户下全部车辆状态：消息中心汇总所有车辆的告警 */
+    async loadAccountStatuses(): Promise<void> {
+      const session = useSessionStore();
+      const vehicles = session.vehicles;
+      if (!vehicles.length || this.statusesLoading) return;
+      this.statusesLoading = true;
+      try {
+        const results = await Promise.allSettled(
+          vehicles.map(async (v) => {
+            const status = await session.adapter.getStatus(v);
+            return [v.id, status] as const;
+          }),
+        );
+        const next = { ...this.allStatuses };
+        for (const result of results) {
+          if (result.status === "fulfilled") {
+            const [id, status] = result.value;
+            next[id] = status;
+          }
+        }
+        this.allStatuses = next;
+      } finally {
+        this.statusesLoading = false;
       }
     },
 
