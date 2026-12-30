@@ -31,7 +31,7 @@ import { isVolt12Abnormal, volt12AlertDetail } from "@/utils/volt12";
 const STORAGE_KEY = "chery_mock_state_v5";
 
 /** 演示数据版本：升级后对已持久化的车态做一次性补充 */
-const STORE_VERSION = 3;
+const STORE_VERSION = 4;
 
 interface MockLog {
   id: string;
@@ -66,16 +66,14 @@ function makePhev(): { vehicle: VehicleInfo; status: VehicleStatus } {
     status: {
       online: true,
       updatedAt: now - 3 * 60 * 1000,
-      // 演示异常：动力电池电量低于 10% 安全阈值（触发低能源告警）
-      batteryPercent: 8,
-      evRangeKm: 10,
+      batteryPercent: 68,
+      evRangeKm: 90,
       fuelPercent: 62,
       fuelRangeKm: 512,
       odometerKm: 12846,
       outsideTempC: 26,
       cabinTempC: 28.5,
-      // 演示异常：12V 电瓶电压偏低（低于 11.8V 阈值）
-      volt12: 11.2,
+      volt12: 12.6,
       speedKmh: 0,
       doors: { fl: false, fr: false, rl: false, rr: false },
       windows: { fl: "closed", fr: "closed", rl: "closed", rr: "closed" },
@@ -99,9 +97,8 @@ function makePhev(): { vehicle: VehicleInfo; status: VehicleStatus } {
         targetPercent: 90,
       },
       tyres: {
-        // 演示异常：左前胎压偏低（低于 190 kPa 阈值）
-        fl: { pressureKpa: 172, status: "low" },
-        fr: { pressureKpa: 240, status: "normal" },
+        fl: { pressureKpa: 240, status: "normal" },
+        fr: { pressureKpa: 242, status: "normal" },
         rl: { pressureKpa: 238, status: "normal" },
         rr: { pressureKpa: 236, status: "normal" },
       },
@@ -136,21 +133,23 @@ function makeFulwinA9(): { vehicle: VehicleInfo; status: VehicleStatus } {
     status: {
       online: true,
       updatedAt: now - 60 * 1000,
-      batteryPercent: 64,
-      evRangeKm: 396,
+      // 演示异常（纯电车型）：动力电池电量低于 10% 安全阈值（触发低能源告警）
+      batteryPercent: 8,
+      evRangeKm: 10,
       fuelPercent: null,
       fuelRangeKm: null,
       odometerKm: 3560,
       outsideTempC: 26,
       cabinTempC: 27.2,
-      volt12: 13.1,
+      // 演示异常：12V 电瓶电压偏低（低于 11.8V 阈值）
+      volt12: 11.2,
       speedKmh: 0,
       doors: { fl: false, fr: false, rl: false, rr: false },
       windows: { fl: "closed", fr: "closed", rl: "closed", rr: "closed" },
       sunroof: "closed",
       trunkOpen: false,
       engineOn: false,
-      // 演示异常：另一台车未上锁（用于验证跨车辆告警与切换确认）
+      // 演示异常：未上锁（用于验证跨车辆告警与切换确认）
       locked: false,
       climate: { on: false, mode: "off", targetTempC: 23 },
       seatHeat: { driver: 0, passenger: 0 },
@@ -164,11 +163,12 @@ function makeFulwinA9(): { vehicle: VehicleInfo; status: VehicleStatus } {
         complete: false,
         mode: "ac",
         powerKw: 6.8,
-        remainingMin: 150,
+        remainingMin: 480,
         targetPercent: 90,
       },
       tyres: {
-        fl: { pressureKpa: 245, status: "normal" },
+        // 演示异常：左前胎压偏低（低于 190 kPa 阈值）
+        fl: { pressureKpa: 172, status: "low" },
         fr: { pressureKpa: 245, status: "normal" },
         rl: { pressureKpa: 247, status: "normal" },
         rr: { pressureKpa: 246, status: "normal" },
@@ -337,7 +337,6 @@ function migrateDemoData(store: MockStore): boolean {
     const phev = store.vehicles.find((v) => v.id === "mock-tiggo8");
     const status = phev ? store.statuses[phev.id] : undefined;
     if (phev && status) {
-      // 电量 8% 低于 10% 安全阈值，启动后会生成「动力电池电量过低」告警
       status.batteryPercent = 8;
       status.evRangeKm = 10;
       status.updatedAt = Date.now();
@@ -354,6 +353,20 @@ function migrateDemoData(store: MockStore): boolean {
       status.locked = false;
       status.updatedAt = Date.now();
       status.alerts = buildAlerts(status, a9);
+      changed = true;
+    }
+  }
+
+  if (version < 4) {
+    // 演示异常数据迁到纯电车型（风云 A9），默认进入的瑞虎 8 保持正常状态，避免一进模拟就弹告警
+    const phev = store.vehicles.find((v) => v.id === "mock-tiggo8");
+    if (phev) {
+      store.statuses[phev.id] = makePhev().status;
+      changed = true;
+    }
+    const a9 = store.vehicles.find((v) => v.id === "mock-fulwina9");
+    if (a9) {
+      store.statuses[a9.id] = makeFulwinA9().status;
       changed = true;
     }
   }
