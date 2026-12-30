@@ -33,6 +33,11 @@ const cheryProxyMap: Record<string, ProxyOptions> = {
     "https://mobile-consumer-sapp.chery.cn",
     "/chery-bff",
   ),
+  "/chery-ntsp": cheryProxy("https://app-lioncloud.mychery.com", "/chery-ntsp"),
+  "/chery-dtsp": cheryProxy(
+    "https://cloudrivechery.mychery.com:443",
+    "/chery-dtsp",
+  ),
 };
 
 export default defineConfig({

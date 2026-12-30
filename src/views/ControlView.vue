@@ -371,7 +371,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showToast } from 'vant'
+import { showConfirmDialog, showToast } from 'vant'
 import AppIcon from '@/components/AppIcon.vue'
 import ChargeScheduleDialog from '@/components/ChargeScheduleDialog.vue'
 import HoldActionButton from '@/components/HoldActionButton.vue'
@@ -379,6 +379,7 @@ import PinDialog from '@/components/PinDialog.vue'
 import SectionCard from '@/components/SectionCard.vue'
 import { useControl } from '@/composables/useControl'
 import { useSessionStore } from '@/stores/session'
+import { useSettingsStore } from '@/stores/settings'
 import { useVehicleStore } from '@/stores/vehicle'
 import { storage } from '@/utils/storage'
 import { clamp, formatRelative } from '@/utils/format'
@@ -386,6 +387,7 @@ import type { ChargeScheduleInput, ControlCommand } from '@/types/adapter'
 import type { WindowPos, SunroofPos } from '@/types/vehicle'
 
 const session = useSessionStore()
+const settings = useSettingsStore()
 const vehicle = useVehicleStore()
 const { pinDialogVisible, pendingTitle, runCommand, runSequence, onPinConfirm, onPinCancel, unlockVerifying } = useControl()
 
@@ -707,6 +709,25 @@ function setSunroof(mode: SunroofPos) {
   runCommand({ action }, { title })
 }
 
+/* ---------------- 哨兵模式（国内直连验证阶段提示） ---------------- */
+async function runSentinel(action: 'sentinelOn' | 'sentinelOff') {
+  const isOn = action === 'sentinelOn'
+  if (isOn && settings.dataSource === 'chery-cn') {
+    try {
+      await showConfirmDialog({
+        title: '哨兵模式验证提示',
+        message:
+          '该功能目前处于验证阶段，指令协议基于实测推导，尚未经完整实车验证，可能出现指令无效、请求超时或车辆唤醒失败等情况。\n确定要继续开启哨兵模式吗？',
+        confirmButtonText: '继续开启',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
+  }
+  void runCommand({ action }, { title: isOn ? '开启哨兵模式' : '关闭哨兵模式' })
+}
+
 /* ---------------- 预约充电（本机计划 + NTSP 实验性指令） ---------------- */
 const SCHEDULE_STORAGE_PREFIX = 'chery:chargeSchedule:v1:'
 
@@ -957,14 +978,14 @@ const controlGroups = computed<ControlGroup[]>(() => {
           label: '开启',
           active: sentinelOn === true,
           busy: isBusy('sentinelOn'),
-          run: () => runCommand({ action: 'sentinelOn' }, { title: '开启哨兵模式' }),
+          run: () => void runSentinel('sentinelOn'),
         },
         {
           key: 'sentinelOff',
           label: '关闭',
           active: sentinelOn === false,
           busy: isBusy('sentinelOff'),
-          run: () => runCommand({ action: 'sentinelOff' }, { title: '关闭哨兵模式' }),
+          run: () => void runSentinel('sentinelOff'),
         },
       ],
     })

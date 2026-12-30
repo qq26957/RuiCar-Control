@@ -134,7 +134,7 @@ export interface VehicleCapabilities {
   engine: boolean;
   charging: boolean;
   fuel: boolean;
-  /** 哨兵模式（NTSP 协议，实验性） */
+  /** 哨兵模式（NTSP 协议 / DTSP 验证阶段） */
   sentinel?: boolean;
   /** 预约充电（NTSP 协议，实验性） */
   chargeSchedule?: boolean;

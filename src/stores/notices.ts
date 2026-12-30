@@ -1,7 +1,9 @@
 import { defineStore } from "pinia";
+import type { DataSourceType } from "@/types/adapter";
 import type { AlertLevel, TyreStatus, VehicleInfo } from "@/types/vehicle";
 import { storage } from "@/utils/storage";
 import { TYRE_LOW_KPA } from "@/utils/tyre";
+import { useSettingsStore } from "./settings";
 
 const STORAGE_KEY = "chery:energy-notices:v1";
 const MAX_NOTICES = 30;
@@ -17,6 +19,8 @@ export interface TyreAlertInfo {
 
 export interface EnergyNotice {
   id: string;
+  /** 生成该消息时的数据源：切换数据源后旧数据源的消息不再保留 */
+  source: DataSourceType;
   vehicleId: string;
   vehicleName: string;
   vehiclePlate: string;
@@ -50,10 +54,12 @@ function buildNotice(
   vehicle: VehicleInfo,
   input: EnergyNoticeInput,
   time: number,
+  source: DataSourceType,
 ): EnergyNotice {
   if (input.kind === "tyre") {
     return {
       id: `energy-${vehicle.id}-tyre`,
+      source,
       vehicleId: vehicle.id,
       vehicleName: vehicle.name || "我的座驾",
       vehiclePlate: vehicle.plate || "",
@@ -72,6 +78,7 @@ function buildNotice(
   const isBattery = input.kind === "battery";
   return {
     id: `energy-${vehicle.id}-${input.kind}`,
+    source,
     vehicleId: vehicle.id,
     vehicleName: vehicle.name || "我的座驾",
     vehiclePlate: vehicle.plate || "",
@@ -144,7 +151,10 @@ function parseTyreAlertsFromDetail(detail: string): TyreAlertInfo[] {
   return result;
 }
 
-function normalizeNotices(value: unknown): EnergyNotice[] {
+function normalizeNotices(
+  value: unknown,
+  source: DataSourceType,
+): EnergyNotice[] {
   if (!Array.isArray(value)) return [];
   const result: EnergyNotice[] = [];
   for (const raw of value) {
@@ -153,6 +163,8 @@ function normalizeNotices(value: unknown): EnergyNotice[] {
     if (typeof item.id !== "string" || !item.id) continue;
     if (item.kind !== "battery" && item.kind !== "fuel" && item.kind !== "tyre")
       continue;
+    // 仅保留当前数据源产生的消息；旧版本没有 source 字段的记录无法归属，直接丢弃
+    if (item.source !== source) continue;
     const isTyre = item.kind === "tyre";
     if (
       !isTyre &&
@@ -175,6 +187,7 @@ function normalizeNotices(value: unknown): EnergyNotice[] {
     const tyreAlerts = isTyre ? normalizeTyreAlerts(item.tyres) : [];
     result.push({
       id: item.id,
+      source: item.source,
       vehicleId: typeof item.vehicleId === "string" ? item.vehicleId : "",
       vehicleName:
         typeof item.vehicleName === "string" && item.vehicleName
@@ -220,9 +233,14 @@ export const useNoticesStore = defineStore("notices", {
   actions: {
     async hydrate() {
       if (this.hydrated) return;
+      const settings = useSettingsStore();
+      if (!settings.hydrated) await settings.hydrate();
       const saved = await storage.get<unknown>(STORAGE_KEY, []);
-      this.notices = normalizeNotices(saved);
+      const savedCount = Array.isArray(saved) ? saved.length : 0;
+      // 只保留当前数据源的消息：切换数据源后旧数据源的告警不再展示
+      this.notices = normalizeNotices(saved, settings.dataSource);
       this.hydrated = true;
+      if (this.notices.length !== savedCount) await this.persist();
     },
     async persist() {
       await storage.set(STORAGE_KEY, this.notices);
@@ -231,12 +249,15 @@ export const useNoticesStore = defineStore("notices", {
     async upsert(vehicle: VehicleInfo, inputs: EnergyNoticeInput[]) {
       if (!inputs.length) return [] as EnergyNotice[];
       if (!this.hydrated) await this.hydrate();
+      const settings = useSettingsStore();
+      if (!settings.hydrated) await settings.hydrate();
+      const source = settings.dataSource;
       const now = Date.now();
       const updated: EnergyNotice[] = [];
       let next = [...this.notices];
       for (const input of inputs) {
-        const notice = buildNotice(vehicle, input, now);
-        next = next.filter((n) => n.id !== notice.id);
+        const notice = buildNotice(vehicle, input, now, source);
+        next = next.filter((n) => n.id !== notice.id && n.source === source);
         next.unshift(notice);
         updated.push(notice);
       }
@@ -254,6 +275,12 @@ export const useNoticesStore = defineStore("notices", {
       if (!this.notices.length) return;
       this.notices = [];
       await this.persist();
+    },
+    /** 清空全部告警消息并删除本地存储（退出登录 / 切换数据源时调用） */
+    async reset() {
+      this.notices = [];
+      this.hydrated = true;
+      await storage.remove(STORAGE_KEY);
     },
   },
 });

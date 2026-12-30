@@ -93,6 +93,9 @@ const DEVICE_KEY = "chery:cherycn:device:v1";
 
 const DEFAULT_TIMEOUT = 20000;
 const CONTROL_TIMEOUT = 25000;
+// DTSP 车控：车端休眠时服务端要等 TBOX 唤醒（实测 616 就已接近 25s），
+// 参考 sdk-dtsp.md 建议至少 60s，否则客户端会先超时拿不到真实回执
+const DTSP_COMMAND_TIMEOUT = 65000;
 
 const APP_HEADERS: Record<string, string> = {
   "User-Agent": "okhttp/5.2.1",
@@ -159,6 +162,14 @@ function uaaBase(): string {
 
 function bffBase(): string {
   return useWebProxy() ? "/chery-bff" : BFF_BASE;
+}
+
+function ntspBase(): string {
+  return useWebProxy() ? "/chery-ntsp" : NTSP_BASE;
+}
+
+function dtspBase(): string {
+  return useWebProxy() ? "/chery-dtsp" : DTSP_BASE;
 }
 
 function encryptedAppHeaders(): Record<string, string> {
@@ -1169,7 +1180,8 @@ function buildStatus(
     averageFuelRaw !== undefined && averageFuelRaw > 0.5 && averageFuelRaw <= 50
       ? averageFuelRaw
       : null;
-  // 奇瑞云端「剩余续航」字段；燃油车即燃油续航，插混车型可能为综合续航
+  // 奇瑞云端「剩余续航」字段：燃油车即燃油续航；插混车型（T9 实测）也是燃油续航
+  // （e.g. 582 + 纯电 15 = hhMileage 597），不能因为存在纯电续航就跳过
   const mileageSurplus = number(
     "mileageSurplus",
     "remainingRange",
@@ -1190,8 +1202,7 @@ function buildStatus(
   } else if (
     mileageSurplus !== undefined &&
     mileageSurplus > 0 &&
-    powertrain !== "BEV" &&
-    (powertrain === "ICE" || evRangeKm === null || evRangeKm <= 0)
+    powertrain !== "BEV"
   ) {
     fuelRangeKm = mileageSurplus;
   } else if (powertrain !== "BEV" && fuelPercent !== null) {
@@ -1652,6 +1663,13 @@ function buildDtspAction(
       return { path: `${p}airState`, params: { airPurification: "1" } };
     case "airPurifyOff":
       return { path: `${p}airState`, params: { airPurification: "0" } };
+    // 哨兵模式（DTSP）：suffix=sentinelSwitch、字段 switchState 已实测确认
+    // （缺字段 401、非法值 9 返回 1001）；switchState="1" 通过参数校验并进入车端调度
+    // （实车休眠返回 616 车辆唤醒失败，未能验证最终执行与 "0" 关闭）
+    case "sentinelOn":
+      return { path: `${p}sentinelSwitch`, params: { switchState: "1" } };
+    case "sentinelOff":
+      return { path: `${p}sentinelSwitch`, params: { switchState: "0" } };
     default:
       return null;
   }
@@ -2419,7 +2437,7 @@ export class CheryCnAdapter implements VehicleAdapter {
     };
     if (this.session.sdkUserId) headers.userId = this.session.sdkUserId;
     const res = await requestJson(
-      `${NTSP_BASE}${path}?terminal=3`,
+      `${ntspBase()}${path}?terminal=3`,
       { method: "POST", headers, body: JSON.stringify(body) },
       CONTROL_TIMEOUT,
     );
@@ -2459,6 +2477,7 @@ export class CheryCnAdapter implements VehicleAdapter {
   private async dtspPostRaw(
     path: string,
     innerBody: Record<string, unknown>,
+    timeoutMs: number = CONTROL_TIMEOUT,
   ): Promise<{ code: string; body: unknown }> {
     await this.ensureSdk(false);
     const userId = this.session?.dtspUserId || "";
@@ -2469,7 +2488,7 @@ export class CheryCnAdapter implements VehicleAdapter {
     }
     const envelope = await buildDtspEnvelope(innerBody);
     const res = await requestJson(
-      `${DTSP_BASE}${path}`,
+      `${dtspBase()}${path}`,
       {
         method: "POST",
         headers: {
@@ -2482,7 +2501,7 @@ export class CheryCnAdapter implements VehicleAdapter {
         },
         body: JSON.stringify(envelope),
       },
-      CONTROL_TIMEOUT,
+      timeoutMs,
     );
     if (res.status === 401 || res.status === 403) {
       throw new CheryCnApiError(
@@ -2516,8 +2535,9 @@ export class CheryCnAdapter implements VehicleAdapter {
   private async dtspPost(
     path: string,
     innerBody: Record<string, unknown>,
+    timeoutMs?: number,
   ): Promise<{ code: string; data: Record<string, any> | null }> {
-    const res = await this.dtspPostRaw(path, innerBody);
+    const res = await this.dtspPostRaw(path, innerBody, timeoutMs);
     return { code: res.code, data: decodeJsonObject(res.body) };
   }
 
@@ -2588,8 +2608,10 @@ export class CheryCnAdapter implements VehicleAdapter {
       engine: !isEv && remote,
       charging: !isIce && isNtsp,
       fuel: !isEv,
-      // 哨兵 / 预约充电：仅 NTSP 已映射协议（参数枚举尚未实车验证）
-      sentinel: isNtsp,
+      // 哨兵：NTSP 已映射；DTSP 已实测确认 sentinelSwitch/switchState 到车端调度阶段
+      // （车端执行回执尚未验证，因测试车休眠返回 616）
+      // 预约充电：仅 NTSP 已映射协议（参数枚举尚未实车验证）
+      sentinel: isNtsp || isDtsp,
       chargeSchedule: !isIce && isNtsp,
     };
   }
@@ -2924,11 +2946,15 @@ export class CheryCnAdapter implements VehicleAdapter {
             message: "未获取到 DTSP 用户标识，请重新登录奇瑞汽车账号",
           };
         }
-        const res = await this.dtspPost(wire.path, {
-          userId,
-          vin: vehicle.vin,
-          ...wire.params,
-        });
+        const res = await this.dtspPost(
+          wire.path,
+          {
+            userId,
+            vin: vehicle.vin,
+            ...wire.params,
+          },
+          DTSP_COMMAND_TIMEOUT,
+        );
         const seq =
           typeof res.data?.seq === "string" ? res.data.seq.trim() : "";
         if (!seq) {

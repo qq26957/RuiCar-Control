@@ -150,5 +150,17 @@ export const useEnergyAlertStore = defineStore("energyAlert", {
     dismissPopup() {
       this.popupVisible = false;
     },
+    /** 退出登录 / 切换数据源：清空弹窗状态与本次运行的评估缓存 */
+    reset() {
+      if (flashTimer !== null) {
+        window.clearTimeout(flashTimer);
+        flashTimer = null;
+      }
+      this.popupVisible = false;
+      this.popupNotices = [];
+      this.flashing = false;
+      evaluatedVehicleIds.clear();
+      tyreAlertSignatures.clear();
+    },
   },
 });

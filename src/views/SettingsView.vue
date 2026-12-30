@@ -492,7 +492,7 @@
     <div class="disclaimer">
       <AppIcon name="shield" :size="14" />
       <span>
-        本项目为个人学习与技术研究用途，非奇瑞官方软件。请仅用于控制本人车辆，遵守当地法律法规与车厂服务条款，因使用产生的任何风险由使用者自行承担。
+        本项目为个人学习与技术研究用途，非奇瑞官方软件。请仅用于控制本人车辆，遵守当地法律法规与车厂服务条款，因使用产生的任何风险由使用者自行承担。通过「奇瑞汽车」国内账号直连使用「哨兵模式」时，该功能目前仍处于验证阶段，指令协议基于实测推导，可能出现指令无效、请求超时或车辆唤醒失败等情况，请谨慎使用。
       </span>
     </div>
 
@@ -597,6 +597,9 @@
           </p>
           <p>可在首页长按车模，自行更换为本人车辆照片。</p>
           <p>相关图片与车型商标归各自权利人所有，仅用于非商业个人用途，如有侵权请联系删除。</p>
+          <p>
+            关于哨兵模式：通过「奇瑞汽车」国内账号直连使用的哨兵模式开关目前处于验证阶段，指令协议基于实测推导，尚未经完整实车验证，可能出现指令无效、请求超时、车辆唤醒失败或与官方 App 行为不一致等情况，相关风险由使用者自行承担。
+          </p>
         </div>
         <van-button class="about-close" block round type="primary" @click="showModelNotice = false">
           知道了
@@ -635,7 +638,9 @@ import { getDeviceInfo, hapticTap, isNative, openHomeScreen, pinDesktopWidget } 
 import type { DesktopWidgetType } from '@/services/native'
 import { ensureControlNotificationPermission } from '@/services/controlNotify'
 import { THEME_OPTIONS, type ThemeMode } from '@/services/theme'
+import { useEnergyAlertStore } from '@/stores/energyAlert'
 import { useMaintenanceStore } from '@/stores/maintenance'
+import { useNoticesStore } from '@/stores/notices'
 import { useSessionStore } from '@/stores/session'
 import { ENERGY_ALERT_OPTIONS, useSettingsStore, type EnergyAlertMode } from '@/stores/settings'
 import { useVehicleStore } from '@/stores/vehicle'
@@ -649,6 +654,8 @@ const session = useSessionStore()
 const settings = useSettingsStore()
 const vehicle = useVehicleStore()
 const maintenance = useMaintenanceStore()
+const notices = useNoticesStore()
+const energyAlert = useEnergyAlertStore()
 
 const REFRESH_OPTIONS = [
   { value: 0, label: '关闭' },
@@ -952,6 +959,9 @@ async function logout(confirm = true) {
   await hapticTap(settings.hapticEnabled)
   await session.logout()
   vehicle.reset()
+  // 切换数据源 / 退出登录：旧数据源产生的告警消息与评估缓存一并清除
+  await notices.reset()
+  energyAlert.reset()
   showToast('已退出登录')
   router.replace('/login')
 }
